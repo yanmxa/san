@@ -9,17 +9,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/genai-io/san/internal/confdir"
-	"github.com/genai-io/san/internal/markdown"
+	"github.com/genai-io/san/internal/infra/confdir"
+	"github.com/genai-io/san/internal/infra/markdown"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Info holds the metadata for a slash command (name, description, visibility).
+// Info holds the metadata for a slash command. A command left out of the
+// registry (but still handled) is hidden from the catalog.
 type Info struct {
 	Name        string
 	Description string
-	Hidden      bool
 }
 
 // builtinCommands returns the static set of built-in command metadata.
@@ -30,28 +30,35 @@ func builtinCommands() []Info {
 		{Name: "clear", Description: "Clear chat history"},
 		{Name: "fork", Description: "Fork current conversation into a new session"},
 		{Name: "resume", Description: "Resume a previous session (opens session selector)"},
+		{Name: "history", Description: "Browse session history and expand tool results"},
+		{Name: "tasks", Description: "Inspect background tasks, review approvals and stop a task"},
 		{Name: "help", Description: "Show available commands"},
 		{Name: "tools", Description: "Manage available tools (enable/disable)"},
 		{Name: "skills", Description: "Manage skills (enable/disable/activate)"},
 		{Name: "agents", Description: "Manage available agents (enable/disable)"},
 		{Name: "identity", Description: "Alias of /persona — switch the active persona (/identity <name>, or /identity to open the picker)"},
 		{Name: "persona", Description: "Switch the active persona (/persona <name>, or /persona to open the picker)"},
-		{Name: "tokenlimit", Description: "View or set token limits for current model"},
-		{Name: "context", Description: "Show what is filling the context window, by category"},
+		{Name: "context", Description: "Show what fills the context window · /context limit <window> <output> | reset to override it"},
 		{Name: "compact", Description: "Summarize conversation to reduce context size"},
-		{Name: "init", Description: "Initialize memory files (SAN.md, local, rules)"},
-		{Name: "memory", Description: "View and manage memory files (list/show/edit) with @import support"},
+		{Name: "btw", Description: "Ask a side question, even mid-turn, without adding it to the conversation"},
+		{Name: "recap", Description: "Recap where this session stands: the goal, now, and the next step"},
+		{Name: "init", Description: "Initialize instruction files (AGENTS.md, local, rules)"},
+		{Name: "memory", Description: "Browse instruction files and repository memory (browse/list/show/edit/on/off)"},
+		{Name: "reflect", Description: "Configure Auto Memory, Auto Skill, and Recap, or run a memory update"},
 		{Name: "mcp", Description: "Manage MCP servers (add/edit/remove/connect/list)"},
 		{Name: "plugin", Description: "Manage plugins (list/install/marketplace/enable/disable/info)"},
 		{Name: "reload-plugins", Description: "Reload plugins and refresh plugin-backed skills, agents, MCP, and hooks"},
+		{Name: "quota", Description: "Show the current model's subscription quota"},
 		{Name: "think", Description: "Toggle provider-native thinking effort"},
 		{Name: "loop", Description: "Schedule recurring or one-shot prompts and manage loop jobs"},
+		{Name: "flow", Description: "Describe a goal to draft a Flow; review, run and recover saved blueprints"},
 		{Name: "search", Description: "Select search engine for web search"},
-		{Name: "config", Description: "Configure appearance and other settings"},
-		{Name: "evolve", Description: "Configure self-learning (skills & memory)"},
+		{Name: "settings", Description: "Configure appearance, permissions and other settings"},
 		{Name: "autopilot", Description: "Configure the autopilot copilot (steers, system prompt, mission)"},
 		{Name: "goal", Description: "State a goal and let autopilot drive until it's met (/goal <text>, /goal clear)"},
-		{Name: "name", Description: "Set or change the name of the current conversation session"},
+		{Name: "trust", Description: "Trust this folder so its own hooks, MCP servers, plugins and allow rules apply"},
+		{Name: "name", Description: "Name this session; in a group also your member name (--role TEXT: what it owns)"},
+		{Name: "group", Description: "Team up with your other sessions and message them"},
 		{Name: "quit", Description: "Exit the application (/exit also works)"},
 	}
 }
@@ -81,15 +88,15 @@ func ParseCommand(input string) (cmd string, args string, isCmd bool) {
 type commandScope int
 
 const (
-	scopeUser          commandScope = iota // ~/.cube/commands/
-	scopeUserPlugin                        // ~/.cube/plugins/*/commands/
-	scopeProjectPlugin                     // .cube/plugins/*/commands/
-	scopeProject                           // .cube/commands/
+	scopeUser          commandScope = iota // ~/.san/commands/
+	scopeUserPlugin                        // ~/.san/plugins/*/commands/
+	scopeProjectPlugin                     // .san/plugins/*/commands/
+	scopeProject                           // .san/commands/
 	scopeBuiltin                           // embedded in the binary (internal/command/prompts/)
 )
 
 // CustomCommand represents a user-defined slash command from
-// ~/.cube/commands/, .cube/commands/, or a plugin's commands/ directory.
+// ~/.san/commands/, .san/commands/, or a plugin's commands/ directory.
 // Unlike active skills, custom commands are never injected into the system
 // prompt — they only execute when the user explicitly invokes /name.
 type CustomCommand struct {
@@ -109,9 +116,9 @@ func (cc *CustomCommand) FullName() string {
 	return cc.Name
 }
 
-// GetInstructions reads the markdown body (excluding frontmatter) from disk,
+// Instructions reads the markdown body (excluding frontmatter) from disk,
 // or returns the embedded body for a builtin command.
-func (cc *CustomCommand) GetInstructions() string {
+func (cc *CustomCommand) Instructions() string {
 	if cc.FilePath == "" {
 		return cc.Body
 	}
@@ -152,10 +159,8 @@ func (s *Registry) Get(name string) (Info, bool) {
 		}
 	}
 	// Check custom commands.
-	for _, cmd := range s.loadAllCustomCommands() {
-		if cmd.FullName() == name || cmd.Name == name {
-			return Info{Name: cmd.FullName(), Description: cmd.Description}, true
-		}
+	if cmd, ok := s.LookupPromptCommand(name); ok {
+		return Info{Name: cmd.FullName(), Description: cmd.Description}, true
 	}
 	return Info{}, false
 }
@@ -192,12 +197,11 @@ func (s *Registry) List() []Info {
 	return all
 }
 
-func (s *Registry) ListCustom() []CustomCommand {
-	return s.loadAllCustomCommands()
-}
-
-func (s *Registry) GetMatching(prefix string) []Info {
+func (s *Registry) Matching(prefix string) []Info {
 	query := strings.ToLower(strings.TrimPrefix(prefix, "/"))
+	if strings.Contains(query, " ") {
+		return matchingSubcommands(query)
+	}
 	matches := make([]Info, 0)
 	seen := make(map[string]bool)
 
@@ -218,7 +222,7 @@ func (s *Registry) GetMatching(prefix string) []Info {
 		}
 	}
 
-	customCmds := s.GetCustomCommands()
+	customCmds := s.CustomCommands()
 	for _, cmd := range customCmds {
 		if fuzzyMatch(strings.ToLower(cmd.Name), query) {
 			if !seen[cmd.Name] {
@@ -235,16 +239,22 @@ func (s *Registry) GetMatching(prefix string) []Info {
 	return matches
 }
 
-func (s *Registry) IsCustomCommand(cmd string) (*CustomCommand, bool) {
-	for _, c := range s.loadAllCustomCommands() {
-		if c.FullName() == cmd || c.Name == cmd {
+func (s *Registry) LookupPromptCommand(cmd string) (*CustomCommand, bool) {
+	commands := s.loadAllCustomCommands()
+	for _, c := range commands {
+		if c.FullName() == cmd {
+			return &c, true
+		}
+	}
+	for _, c := range commands {
+		if c.Name == cmd {
 			return &c, true
 		}
 	}
 	return nil, false
 }
 
-func (s *Registry) GetCustomCommands() []Info {
+func (s *Registry) CustomCommands() []Info {
 	cmds := s.loadAllCustomCommands()
 	infos := make([]Info, 0, len(cmds))
 	for _, c := range cmds {
@@ -298,10 +308,10 @@ func appendBuiltinPromptCommands(cmds []CustomCommand) []CustomCommand {
 }
 
 // loadCustomCommandsFromDisk loads custom commands from all sources in priority order:
-// 1. ~/.cube/commands/        (user level, lowest priority)
-// 2. ~/.cube/plugins/*/commands/ (user-plugin)
-// 3. .cube/plugins/*/commands/   (project-plugin)
-// 4. .cube/commands/          (project level, highest priority)
+// 1. ~/.san/commands/        (user level, lowest priority)
+// 2. ~/.san/plugins/*/commands/ (user-plugin)
+// 3. .san/plugins/*/commands/   (project-plugin)
+// 4. .san/commands/          (project level, highest priority)
 // Higher-priority commands override lower-priority ones with the same full name.
 func (s *Registry) loadCustomCommandsFromDisk() []CustomCommand {
 	cmdMap := make(map[string]CustomCommand)
@@ -396,11 +406,12 @@ func defaultCustomCommand(path, defaultNamespace string) *CustomCommand {
 
 // fuzzyMatch returns true if every character in pattern appears in str in order.
 func fuzzyMatch(str, pattern string) bool {
-	pi := 0
-	for si := 0; si < len(str) && pi < len(pattern); si++ {
-		if str[si] == pattern[pi] {
-			pi++
+	for _, r := range pattern {
+		var found bool
+		_, str, found = strings.Cut(str, string(r))
+		if !found {
+			return false
 		}
 	}
-	return pi == len(pattern)
+	return true
 }

@@ -44,15 +44,15 @@ scrollback) plus `View()` (bottom UI strip).
    │     │                │             │             │           │
    │     └────────────────┼─────────────┴─────────────┘           │
    │                      ▼                                       │
-   │               SubmitToAgent(content, images)                 │
+   │               SubmitToAgent(msg)                             │
    │                      │                                       │
-   │                      ▼ agent.Send (push to inbox)            │
+   │                      ▼ agent.Send (Append to its queue)      │
    └──────────────────────┼───────────────────────────────────────┘
                           │
    ┌──────────────────────┼───────────────────────────────────────┐
    │  Agent loop          ▼                                       │
    │           ┌─────────────────────┐                            │
-   │           │  Inbox → LLM → Tool │   ← runs in goroutine     │
+   │           │ Queue → LLM → Tool  │   ← runs in goroutine     │
    │           │     ↘    ↙          │                            │
    │           │     Outbox          │ → core.Event stream        │
    │           └─────────────────────┘                            │
@@ -60,10 +60,10 @@ scrollback) plus `View()` (bottom UI strip).
                           │
    ┌──────────────────────┼───────────────────────────────────────┐
    │  Render              ▼                                       │
-   │             ContinueOutbox tea.Cmd                           │
+   │             ListenForAgentEvents tea.Cmd                     │
    │                      │                                       │
    │                      ▼ tea.Msg                               │
-   │                  Update → conv.Update → callbacks            │
+   │                  Update → chat.Update → callbacks            │
    │                      │                                       │
    │                      ▼                                       │
    │             CommitMessages → tea.Println → scrollback        │
@@ -149,29 +149,29 @@ routeKeypress → handleTextareaShortcut
                   │     every send; it keeps its own internal message
                   │     history. The two stay in sync via events
                   │     (see Path D). conv.Append is read-only by the
-                  │     agent in one case only: ensureAgentSession
+                  │     agent in one case only: ensureAgentRuntime
                   │     uses it to seed a freshly-started agent.
                   │
                   ├─ userInput.Reset()
                   │     Clears textarea + pending images so the user can
                   │     start the next message.
                   │
-                  └─ SubmitToAgent(msg.Content, msg.Images)
-                        Pushes `msg` onto the agent's INBOX (a separate
-                        Go channel). The agent's own loop will read it,
-                        append it to its internal history, then call the
-                        LLM. That's why both calls are needed:
+                  └─ SubmitToAgent(msg)   ← same ID as the conv row
+                        Appends `msg` to the agent's message queue (the
+                        SDK agent's). The agent's loop enters it into its
+                        own history at the next step boundary — or opens
+                        a turn with it — then calls the LLM. That's why both calls are needed:
                           conv.Append(msg)  → makes the user SEE it
                           SubmitToAgent     → makes the agent ACT on it
                         │
                         ▼
    SubmitToAgent
         ├─ provider connected?    yes
-        ├─ ensureAgentSession()    starts agent goroutine if needed
-        ├─ sendToAgent ───────────► agent.Session inbox channel
-        │                           (a Go channel; non-blocking push)
+        ├─ ensureAgentRuntime()    starts agent goroutine if needed
+        ├─ sendToAgent ───────────► core.Agent.Append
+        │                           (any goroutine; never blocks)
         │
-        └─ returns ContinueOutbox cmd  (see Path D)
+        └─ returns ListenForAgentEvents cmd  (see Path D)
               That cmd, when bubbletea runs it, will read one event off
               the agent's Outbox channel and produce a tea.Msg back into
               Update. The first event normally arrives within ms once
@@ -196,7 +196,7 @@ handleSubmit → dispatchSubmission
               │ ParseCommand("/clear") → ("clear", "")
               ▼
    handleClearCommand(c, ctx, "")
-        ├─ env.StopAgentSession()         clears agent state
+        ├─ env.StopAgentRuntime()         clears agent state
         ├─ env.PersistSession()           saves current conv
         ├─ env.Conversation.Clear()       wipes display
         ├─ env.Input.Reset()
@@ -212,7 +212,7 @@ mutates UI through callbacks (e.g. `env.PersistSession`), and returns
 a short `result` string the controller wraps as a notice.
 
 Some slash commands (`/loop`, `/init`) end up calling
-`env.SubmitToAgent(prompt, nil)` to hand off to the agent — they
+`env.SubmitToAgent(msg)` to hand off to the agent — they
 rejoin Path A at the SubmitToAgent step.
 
 ## Path C — Background trigger
@@ -225,27 +225,22 @@ agent turn ends) drains them.
 
 ```
 ┌─ Producer ────────────┬─ Where it lives ────┬─ Where it parks ──────────────┐
-│ Cron tick             │ trigger.StartCron-  │ m.systemInput.CronQueue       │
-│   (every minute the   │ Ticker (background  │   []string (prompts queued)   │
-│    ticker checks      │ goroutine)          │                               │
-│    durable jobs)      │                     │                               │
+│ Cron tick             │ TUI polls scheduler │ m.cronQueue (deferred prompts)│
 ├───────────────────────┼─────────────────────┼───────────────────────────────┤
-│ Async hook follow-up  │ trigger.StartAsync- │ m.systemInput.AsyncHookQueue  │
-│   (a hook script's    │ HookTicker          │   each item carries Notice +  │
-│    JSON output said   │                     │   Context lines + Contin-     │
-│    `nextPrompt: ...`) │                     │   uationPrompt                │
+│ Async hook follow-up  │ TUI polls the queue │ m.asyncHookQueue (notice,     │
+│                       │                     │ context, continuation prompt) │
 ├───────────────────────┼─────────────────────┼───────────────────────────────┤
-│ Subagent completes    │ task.SetLife-       │ broker.Send to "main"; the    │
+│ Subagent completes    │ task.SetLife-       │ mail.Send to "main"; the      │
 │   (background Task,   │ cycleHandler →      │ main-loop deliver fn pushes   │
-│    spawned by the     │ broker.Send         │ it onto m.mainNotices         │
+│    spawned by the     │ mail.Send           │ it onto m.mainNotices         │
 │    Agent tool)        │                     │ (a Go channel)                │
 └───────────────────────┴─────────────────────┴───────────────────────────────┘
 ```
 
 `m.mainNotices` carries notices bound for the main loop: subagent completions,
 interim messages (`SendMessage to="main"`), and self-learn notices. Agent
-mail routes through the process-wide [`broker`](../packages/2-feature/broker.md);
-the main loop opens `broker.Main` and forwards onto this channel.
+mail routes through the process-wide [`mail`](../packages/mail.md);
+the main loop opens `mail.Main` and forwards onto this channel.
 
 ### Drain at turn boundary
 
@@ -258,60 +253,54 @@ OnTurnEnd                                    model_agent_events.go
    └─ drainTurnQueues                        model_turn_queue.go
         First non-empty wins, priority high → low:
         │
-        ├─ user input queue?  ─── parked while a turn was streaming
+        ├─ user input queue?  ─── held while a turn was streaming
         │                        (handled inline; not an inject*)
         ├─ cron queue?       ──► injectCronPrompt(prompt)
-        ├─ async hook queue? ──► injectAsyncHookContinuation(item)
-        └─ main notice batch ► injectNotices(batch)
+        └─ async hook queue? ──► injectAsyncHookContinuation(item)
 ```
 
-### Waking the Update loop (idle path)
+Notices are not in this list: they never wait for a turn boundary (below).
 
-`drainTurnQueues` only fires at `OnTurnEnd`, so mail that arrives
-*between* turns (the common case for a subagent that finishes minutes
-after launch) needs another way to wake the Update loop. The broker
-subscription delivers onto a Go channel (`m.mainNotices`), so we use the
-same trick the agent outbox uses — a **blocking-receive `tea.Cmd`** that
-turns "next item on the chan" into a `tea.Msg`:
+### Notice delivery
+
+A notice (a finished background task, `SendMessage to="main"`, a self-learn
+tick) arrives on `m.mainNotices` at any moment, so a **blocking-receive
+`tea.Cmd`** turns "next item on the chan" into a `tea.Msg`, the same trick the
+agent outbox uses:
 
 ```
 Init                                       model.go
    └─ awaitMainNotice(m.mainNotices)         model_turn_queue.go
-        └─ blocks on chan, yields mainNoticeMsg{event} when one arrives
+        └─ blocks on chan, yields mainNoticeMsg{notice} when one arrives
 
 Update                                     update.go
    case mainNoticeMsg:
         └─ onMainNotice(n)                 model_turn_queue.go
-              ├─ if Stream.Active: append n to m.pendingNotices
-              ├─ start awaitMainNotice again so the next publish wakes us
-              └─ if !Stream.Active:
-                   injectNotices([]mainNotice{n})
+              ├─ deliverNotice(n)
+              │    ├─ idle           → injectAsNewTurn(n): line + a fresh turn
+              │    └─ turn running   → show the line now + sendToAgent(content)
+              └─ start awaitMainNotice again so the next publish wakes us
 ```
 
-`onMainNotice` always starts a fresh `awaitMainNotice` — safe because
-the chan is empty when we restart, so the next firing waits for the
-next publish (no spin loop). There are two delivery paths depending
-on what the live agent is doing when the event arrives:
-
-| When the event arrives | Who delivers it | Latency |
-|---|---|---|
-| Mid-stream (agent answering) | `OnTurnEnd → drainTurnQueues` drains `m.pendingNotices` | next turn boundary |
-| Idle (between turns) | `onMainNotice` itself takes the `!Stream.Active` branch and injects directly | immediate |
-
-The idle branch is what handles the common case of a background
-subagent finishing long after the launching turn ended. `pendingNotices`
-exists only to bridge events that landed *during* a stream — those
-must wait so they don't collide with the answer in progress.
+A notice has two halves with different constraints. The display line appears
+immediately, even during inference: `InferenceStart` binds stream updates,
+rendering, and scrollback commits to a message ID, independent of display order.
+`InferenceEnd` releases the identity after final metadata; cancellation clears it,
+and retries bind a new message. Non-empty content is queued on arrival and enters the agent's context
+before its next inference; an in-flight request cannot consume it. A turn does
+not end with that queued content unread. Subagent tool errors use display-only
+notices, so their reasons appear without waking the model or waiting for the
+worker's next inference.
 
 The producer side: a subagent (or any background task) finishes →
 `notifyTaskCompleted` → the task-lifecycle handler registered in
 `wireTaskLifecycle` sends the completion to the "main" address → the
-`broker.Register(broker.Main, …)` delivery function pushes onto `m.mainNotices`.
+`mail.Register(mail.Main, …)` delivery function pushes onto `m.mainNotices`.
 Background tasks are one producer; subagents posting interim messages
 (`SendMessage to="main"`) and self-learn notices are others — all arrive on
 the same channel.
 
-Same pattern as `conv.DrainAgentOutbox` reading the agent outbox chan
+Same pattern as `chat.DrainAgentOutbox` reading the agent outbox chan
 — two Go channels, two blocking-receive cmds, one Update loop. No
 polling, no tick, zero idle CPU.
 
@@ -325,99 +314,68 @@ actually responds. The "payload" varies by producer:
 | Producer | Payload sent to agent |
 | --- | --- |
 | Cron | The cron job's `Prompt` string (what the user wrote when scheduling) |
-| Async hook | The hook's `ContinuationPrompt` field |
-| Subagent done | `Content` from the merged `mainNotice` — usually the subagent's final output |
+| Async hook | Context findings plus `ContinuationPrompt`, combined into one user turn |
+| Subagent done (idle) | `Content` of the `mainNotice` — the `<task-notification>` carrying the subagent's final output |
 
 ```
 each inject*
    ├─ conv.AddNotice(...)                          ◄── "Scheduled task fired", etc.
    ├─ conv.Append(ChatMessage{Role: user, ...})    ◄── shows in scrollback
-   └─ SubmitToAgent(<payload>, nil)                ◄── kicks off the next turn
+   └─ SubmitToAgent(core.Message)                  ◄── kicks off the next turn
 ```
 
 All three converge on **SubmitToAgent**. Same provider check, same
-`ensureAgentSession`, same `sendToAgent` push. There is no other way
-to reach the agent's inbox from the TUI.
+`ensureAgentRuntime`, same `sendToAgent` push. There is no other way
+to reach the agent from the TUI. The conversation projection and the
+agent input share the same message ID; restart preloading removes the pending
+message by ID rather than by matching its text.
 
-### End-to-end trace: subagent done → main agent inbox
+### End-to-end trace: subagent done → main agent
 
-Putting all the pieces above together — this is exactly what happens
-between the moment a background subagent finishes and the moment its
-result hits the main agent's inbox to drive the next turn. Three
-goroutines are involved; each `─ ─ ─►` is a handoff across one.
+What happens between a background subagent finishing and its result reaching
+the main agent's next inference. Three goroutines are involved; each
+`─ ─ ─►` is a handoff across one.
 
 ```
    Subagent goroutine               TUI Update goroutine            Main Agent goroutine
    ──────────────────               ────────────────────            ────────────────────
-   ① task.Run() returns
-       │
+   ① task finishes
        ▼
-   ② notifyTaskCompleted(info)
-       │   task/hooks.go
+   ② notifyTaskCompleted → lifecycle handler (model_lifecycle.go)
+       │   taskCompletionMessage builds the <task-notification>
        ▼
-   ③ lifecycleHandler.TaskCompleted
-       │   model_lifecycle.go:194
+   ③ mail.Send(to "main") → Main deliver fn
        ▼
-   ④ broker.Send(msg)
-       → addressed to "main"
-       │   model_lifecycle.go
-       ▼
-   ⑤ broker.Register(Main) deliver fn
-       │   model_lifecycle.go
-       ▼
-   ⑥ m.mainNotices <- n  ─ ─ ─ ─ ─►  ⑦ awaitMainNotice unblocks
-                                       returns mainNoticeMsg{event}
-                                       (was parked on chan in own
-                                        goroutine spawned by Init)
-                                          │   bubbletea routes the
-                                          │   msg to Update loop
+   ④ m.mainNotices <- n  ─ ─ ─ ─ ─►  ⑤ awaitMainNotice unblocks
+                                       → Update → onMainNotice(n)
                                           ▼
-                                       ⑧ Update case mainNoticeMsg:
-                                          → onMainNotice(n)
-                                          │   model_turn_queue.go
-                                          ├─ append to pendingNotices
-                                          ├─ restart awaitMainNotice
+                                       ⑥ deliverNotice(n)
+                                          ├─ idle: injectAsNewTurn
+                                          │    → SubmitToAgent
+                                          └─ running: sendToAgent
                                           ▼
-                                       ⑨ Stream.Active?
-                                          ├─ true → return; wait OnTurnEnd
-                                          │         to call drainTurnQueues
-                                          └─ false → fall through ↓
-                                          ▼
-                                      ⑩ injectNotices(merged)
-                                          ├─ conv.AddNotice("…completed")
-                                          └─ SubmitToAgent(content, nil)
-                                          │   update_submit.go
-                                          ├─ check LLMProvider
-                                          ├─ ensureAgentSession
-                                          ▼
-                                      ⑪ sendToAgent(content, images)
-                                          │   agent.go
-                                          ├─ attachPendingReminders
-                                          ▼
-                                      ⑫ m.services.Agent.Send(...)
-                                          ◄── ENTERS MAIN AGENT INBOX ──►  ⑬ agent picks up
-                                                                                from inbox,
-                                                                                runs a turn
-                                                                                (now → Path D)
+                                       ⑦ Agent.Send → core.Agent.Append
+                                          ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─►  ⑧ running: the SDK
+                                                                            settles it at the
+                                                                            next step boundary
+                                                                          idle: wake → Run
+                                                                            opens a turn
 ```
-
-Key handoffs:
 
 | Step | What crosses what | Mechanism |
 |---|---|---|
-| ⑥ → ⑦ | subagent goroutine → TUI Update goroutine | Go chan (`m.mainNotices`) + blocking-receive `tea.Cmd` |
-| ⑫ → ⑬ | TUI Update goroutine → main agent goroutine | `Agent.Send` writes the agent's internal inbox chan |
+| ④ → ⑤ | subagent goroutine → TUI Update goroutine | Go chan (`m.mainNotices`) + blocking-receive `tea.Cmd` |
+| ⑦ → ⑧ | TUI Update goroutine → main agent goroutine | `sdkagent.Agent.AddMessages` (mutex queue) + a wake chan for idle `Run` |
 
-Two chans, two goroutine boundaries. The TUI sits in the middle on
-purpose — that's where `AddNotice`, provider/session checks, and
-priority ordering happen. If a Stream.Active=true diverted us into
-the `pendingNotices` branch at ⑨, the same ⑩-⑫ sequence runs
-later from `drainTurnQueues` at the next OnTurnEnd; the only
-difference is *when*.
+The earliest a running turn can take the result is the step after the tool
+that was executing when it arrived; if the model is already writing its final
+answer, the SDK takes one more step instead of ending the turn. An interrupt
+(Esc) does not restart the agent for a queued notice — it rides with the next
+message.
 
 ## Path D — Agent → render
 
-The agent goroutine runs the inbox, calls the LLM, streams tokens,
+The agent goroutine takes queued messages, calls the LLM, streams tokens,
 emits tool calls, emits a final result. Every emission goes onto its
 `Outbox` channel.
 
@@ -430,10 +388,10 @@ core.Event onto Outbox channel
    │   PreTool, PostTool, OnMessage, end-of-turn, AgentStop, etc.
    │
    ▼
-ContinueOutbox tea.Cmd                  agent.go: blocks on the channel,
+ListenForAgentEvents tea.Cmd            agent.go: blocks on the channel,
    │                                    reads ONE event, returns a
    │                                    tea.Msg that ALSO carries the
-   │                                    next ContinueOutbox cmd. So
+   │                                    next ListenForAgentEvents cmd. So
    │                                    Update keeps scheduling fresh
    │                                    polls until events stop arriving
    │                                    (one-shot tea.Cmds simulating a
@@ -443,7 +401,7 @@ tea.Msg (typed as a conv.* msg)
    │
    ▼
 Update → routeToSubModel                update.go
-   └─ conv.Update(m, &m.conv, msg)      app/conv/update.go
+   └─ chat.Update(m, &m.conv, msg)            app/tui/chat/update.go
          │
          │ Routes by event type. The streaming flow is:
          │
@@ -456,7 +414,7 @@ Update → routeToSubModel                update.go
         │
         ▼
    OnChunk (one per LLM token batch)    applyChunk
-       ├─ m.AppendToLast(text)          grow the in-progress message
+       ├─ m.AppendStream(text)          grow the in-progress message
        └─ if chunk.Done && no tools:
               Stream.Active = false
               rt.CommitMessages()       promote to scrollback (see below)
@@ -535,21 +493,21 @@ scrollback above:
 ```
 
 The rule preventing the message from appearing in both places at once
-is in `renderAndCommit(checkReady=true)`: it never commits the last
-message while `Stream.Active == true`. So during streaming the message
+is in `renderAndCommit(checkReady=true)`: it never commits the message owned by
+`Stream.MessageID` while `Stream.Active == true`. So during streaming the message
 is only in the repaint zone; once the stream finishes, exactly one
 `tea.Println` moves it to scrollback and `CommittedCount` advances so
 the repaint zone no longer redraws it.
 
 There is also a renderer-level ordering rule at this boundary. Bubble Tea
 normally queues the latest `View()` and flushes it on a frame ticker, while
-`tea.Println` inserts into scrollback immediately. San's local Bubble Tea patch
+`tea.Println` inserts into scrollback immediately. Cube's local Bubble Tea patch
 flushes the queued managed frame synchronously before `insertAbove` calculates
 its scroll geometry. Without that barrier, `CommittedCount` can hide content
 in the logical view before the shorter frame reaches the terminal, allowing
 rows from the previous live frame to become permanently embedded in native
 scrollback. The replacement in `go.mod` is pinned to
-[`yanmxa/bubbletea@81ba608`](https://github.com/yanmxa/bubbletea/commit/81ba608a2d90bacdc115d6b3acc6b1c12cb44e5d);
+[`genai-io/bubbletea`](https://github.com/genai-io/bubbletea/tree/san) (branch `san`);
 remove it once [upstream issue #1736](https://github.com/charmbracelet/bubbletea/issues/1736)
 ships an equivalent barrier.
 
@@ -560,7 +518,7 @@ while a tool is running and disappear once the result lands.
 
 User hits **Esc** or **Ctrl+C** while the agent is streaming. The agent
 goroutine stays alive — only the in-flight turn is cancelled — and a
-follow-up user message resumes the same session via the inbox channel.
+follow-up user message resumes the same session through `Append`.
 
 ```
    UI / tea.Update           Agent goroutine             Provider stream goroutine
@@ -569,9 +527,9 @@ follow-up user message resumes the same session via the inbox channel.
    Esc key                   in ThinkAct/streamInfer     mid HTTP stream,
    ──▶ handleStreamCancel    turn = &turnHandle{c,d}     EmitText(ctx, ch, …)
        │
-       │ 1. Agent.InterruptTurn()
+       │ 1. Agent.Cancel()
        │      ├─ interruptPending.Store(true)
-       │      ├─ h := turn.Swap(nil)
+       │      ├─ h := turn.Load() (under turnMu)
        │      ├─ h.cancel()  ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶  turnCtx.Done() fires
        │      │                                       streamInfer returns
        │      │                                       execTools Phase 3 breaks
@@ -579,26 +537,21 @@ follow-up user message resumes the same session via the inbox channel.
        │      │                                       ctx.Done → no leak
        │      │                                       ThinkAct returns
        │      │                                       close(h.done) ──┐
-       │      └─ <-h.done   (≤ 250 ms)  ◀ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─┘
+       │      └─ return receipt; ExecutionDone() observes unwind ◀ ─ ─┘
        │
-       │ 2. Reminder.Enqueue(InterruptReminder)
-       │      └─ "The previous response was interrupted by the user."
-       │         attached to the NEXT user message via the same
-       │         <system-reminder> channel skills/memory already use.
-       │
-       │ 3. conv-side UI updates (display only — never sync into agent)
-       │      ├─ Stream.Stop / hide modals / drain pending questions
+       │ 2. conv-side UI updates (display only — never sync into agent)
+       │      ├─ hide modals / drain pending questions
        │      ├─ cancelPendingToolCalls   → cancelled tool_result rows
-       │      └─ MarkLastInterrupted      → ⏸ interrupted badge on
-       │                                    the last assistant
+       │      ├─ MarkStreamInterrupted   → ⏸ badge on the owned message
+       │      └─ Stream.Stop             → clear the inference identity
        │
-       │ 4. CommitMessages + drainInputQueueAfterCancel
+       │ 3. Wait(ctx) asynchronously for terminal cleanup and required writes
        │
        │                          inner break (turn cancel detected),
-       │                          interruptPending.Store(false),
-       │                          TurnEvent(StopCancelled) emitted
+       │                          latch retained until fresh input,
+       │                          TurnEnded{StopCanceled} emitted
        │
-       │   ◀── TurnEvent ─────────┤
+       │   ◀── TurnEnded ─────────┤
        │   OnTurnEnd: StopReason==Cancelled
        │              → skip idle hooks, no Stop/Notification hook fires
        │
@@ -606,11 +559,9 @@ follow-up user message resumes the same session via the inbox channel.
 
    user types "do B instead"
    ──▶ SubmitToAgent
-       └─ ensureAgentSession sees Active=true — NO rebuild
-       └─ sendToAgent → attachPendingReminders
-                          → "<system-reminder>The previous response
-                             was interrupted…</system-reminder>do B"
-       └─ Agent.Send ──────────▶  inbox
+       └─ ensureAgentRuntime sees Active=true — NO rebuild
+       └─ sendToAgent → "do B"
+       └─ Agent.Send ──────────▶  Append + wake
                                   waitForInput unblocks
                                   loop top: interruptPending=false → proceed
                                   new turnHandle, fresh ThinkAct
@@ -632,26 +583,23 @@ their own copy with their own IDs. This works because:
 - **Consecutive user messages are tolerated.** Anthropic's converter
   calls `mergeConsecutiveMessages`; OpenAI / DeepSeek / Moonshot etc.
   accept user-after-user without complaint.
-- **The interrupt signal rides the reminder.** Instead of injecting a
-  fake assistant or user turn, the cancel handler enqueues a one-shot
-  reminder body; the existing `attachPendingReminders` wraps it in a
-  `<system-reminder>` block on the very next user submission. The
-  model gets an explicit "previous turn was interrupted" cue without
-  any synthetic message in the chain.
+- **The interrupt is already visible to the model.** The truncated
+  assistant reply and the cancelled `tool_result` rows show the turn
+  was cut short, so no extra reminder or synthetic message is added.
 
 Three pieces carry the cancel safely:
 
 | Mechanism | What it protects |
 |---|---|
-| `turn atomic.Pointer[turnHandle]` | The "live turn handle" — `Swap(nil)` makes the cancel atomic so two interrupts can't double-cancel the next turn. |
+| `turnMu` + `turn atomic.Pointer[turnHandle]` | Serializes publication and cancellation; the handle remains published through unwind so repeated cancellation captures the same turn. |
 | `interruptPending atomic.Bool` | Latches an interrupt that lands between turns (when `turn` is momentarily nil), so the next iteration of Run's inner loop bails to `waitForInput` instead of running an unwanted ThinkAct. |
-| `turnHandle.done` chan + 250 ms timeout | Lets the UI wait for ThinkAct to actually unwind before returning to the user — keeps spinner / modal state from racing the agent's last few ctx-cancelled emits. The timeout is a backstop for a tool that ignores ctx; in practice the wait is sub-millisecond. |
+| `TurnFinalization` receipt | `ExecutionDone()` observes execution only; `Wait(ctx)` also requires terminal consumer acknowledgment and reports required-write errors. Nil means no captured turn: execution is already done, but `Wait` fails. Neither observation prevents a successor. |
 
 Why this matters versus the pre-rewrite path: the old cancel called
 `Agent.Stop`, killed the goroutine, and rebuilt the entire agent on the
 next message — full `buildAgent`, fresh `llm.Client`, plus a spurious
 Stop/Start event pair in the session record. The new path keeps the
-agent alive, so the next `Agent.Send` is just an inbox push and the
+agent alive, so the next `Agent.Send` is just an `Append` and the
 LLM provider sees the same conversation prefix (better server-side
 prompt cache behaviour).
 
@@ -659,17 +607,17 @@ prompt cache behaviour).
 
 | Path step | File |
 |---|---|
-| `Update` dispatch | [`internal/app/update.go`](../../internal/app/update.go) |
-| Keyboard handling | [`internal/app/update_keys.go`](../../internal/app/update_keys.go) |
-| Submit + SubmitToAgent | [`internal/app/update_submit.go`](../../internal/app/update_submit.go) |
-| Slash command controller | [`internal/app/input/slash_command.go`](../../internal/app/input/slash_command.go) |
-| Slash command env builder | [`internal/app/update_command.go`](../../internal/app/update_command.go) |
-| Inject paths (cron/hook/hub) | [`internal/app/model_turn_queue.go`](../../internal/app/model_turn_queue.go) |
-| Agent event callbacks | [`internal/app/model_agent_events.go`](../../internal/app/model_agent_events.go) |
-| Scrollback commit | [`internal/app/model_scrollback.go`](../../internal/app/model_scrollback.go) |
-| Conv event router | [`internal/app/conv/update.go`](../../internal/app/conv/update.go) |
-| `agent.Send` / outbox poll | [`internal/app/agent.go`](../../internal/app/agent.go) |
-| Cancel mid-stream | [`internal/app/update_input_effects.go`](../../internal/app/update_input_effects.go) |
-| `InterruptTurn` | [`internal/agent/session.go`](../../internal/agent/session.go) |
-| `turn` / `InterruptCurrentTurn` / Run loop | [`internal/core/agent_impl.go`](../../internal/core/agent_impl.go) |
-| Bottom UI compose | [`internal/app/view.go`](../../internal/app/view.go) |
+| `Update` dispatch | [`internal/app/tui/update.go`](../../internal/app/tui/update.go) |
+| Keyboard handling | [`internal/app/tui/update_keys.go`](../../internal/app/tui/update_keys.go) |
+| Submit + SubmitToAgent | [`internal/app/tui/update_submit.go`](../../internal/app/tui/update_submit.go) |
+| Slash command controller | [`internal/app/tui/input/slash_command.go`](../../internal/app/tui/input/slash_command.go) |
+| Slash command env builder | [`internal/app/tui/update_command.go`](../../internal/app/tui/update_command.go) |
+| Inject paths (cron/hook/hub) | [`internal/app/tui/model_turn_queue.go`](../../internal/app/tui/model_turn_queue.go) |
+| Agent event callbacks | [`internal/app/tui/model_agent_events.go`](../../internal/app/tui/model_agent_events.go) |
+| Scrollback commit | [`internal/app/tui/model_scrollback.go`](../../internal/app/tui/model_scrollback.go) |
+| Conv event router | [`internal/app/tui/chat/update.go`](../../internal/app/tui/chat/update.go) |
+| `agent.Send` / outbox poll | [`internal/app/tui/agent.go`](../../internal/app/tui/agent.go) |
+| Cancel mid-stream | [`internal/app/tui/update_input_effects.go`](../../internal/app/tui/update_input_effects.go) |
+| `Cancel` | [`internal/runtime/runtime.go`](../../internal/runtime/runtime.go) |
+| `turn` / `Cancel` / Run loop | [`internal/core/run.go`](../../internal/core/run.go) |
+| Bottom UI compose | [`internal/app/tui/view.go`](../../internal/app/tui/view.go) |

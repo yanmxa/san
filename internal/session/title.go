@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	maxTitleLength       = 60
+	maxTitleLen          = 60
 	MinSubstantiveLength = 6
 )
 
@@ -34,13 +34,15 @@ func GenerateTitle(msgs []core.Message) string {
 
 func truncateTitle(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) <= maxTitleLength {
+	if utf8.RuneCountInString(s) <= maxTitleLen {
 		return s
 	}
-	runes := []rune(s)
-	truncated := string(runes[:maxTitleLength])
-	if lastSpace := strings.LastIndex(truncated, " "); lastSpace > maxTitleLength/2 {
-		truncated = truncated[:lastSpace]
+	runes := []rune(s)[:maxTitleLen]
+	for i := maxTitleLen - 1; i > maxTitleLen/2; i-- {
+		if runes[i] == ' ' {
+			runes = runes[:i]
+			break
+		}
 	}
-	return strings.TrimSpace(truncated) + "..."
+	return strings.TrimSpace(string(runes)) + "..."
 }

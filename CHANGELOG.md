@@ -1,8 +1,376 @@
 # Changelog
 
-All notable changes to San are documented here.
+This changelog includes changes imported from upstream San. Its version headings do
+not imply that Cube published those versions; see the [Cube releases page](https://github.com/suanova/cube/releases)
+for published Cube builds.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.25.8] - 2026-11-30
+
+### Added
+- Compact web, skill, and background receipts ([@yanmxa](https://github.com/yanmxa) in [#857](https://github.com/genai-io/san/pull/857))
+### Changed
+- Bump the go-minor-and-patch group with 3 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#859](https://github.com/genai-io/san/pull/859))
+- Organize documentation around features and reader tasks ([@yanmxa](https://github.com/yanmxa) in [#856](https://github.com/genai-io/san/pull/856))
+### Fixed
+- Unify agent message receipts ([@yanmxa](https://github.com/yanmxa) in [#858](https://github.com/genai-io/san/pull/858))
+## [v1.25.7] - 2026-11-29
+
+### Fixed
+- Use a more widely supported memory marker for recalls, reads, and updates in the terminal UI ([@yanmxa](https://github.com/yanmxa) in [#854](https://github.com/genai-io/san/pull/854))
+
+## [v1.25.6] - 2026-11-28
+
+### Added
+- Draft and run Flow workflows from skill invocations, with an English auto-dev workflow and standalone skills ([@yanmxa](https://github.com/yanmxa) in [#851](https://github.com/genai-io/san/pull/851), [#845](https://github.com/genai-io/san/pull/845))
+- Let callers limit delegated agents to selected tools ([@yanmxa](https://github.com/yanmxa) in [#828](https://github.com/genai-io/san/pull/828))
+
+### Changed
+- Compact tool results and Agent completion headings while keeping findings, diagnostics, and numbered diffs visible ([@yanmxa](https://github.com/yanmxa) in [#852](https://github.com/genai-io/san/pull/852))
+- Prefer the launch directory’s `.env` over inherited environment values ([@yanmxa](https://github.com/yanmxa) in [#835](https://github.com/genai-io/san/pull/835))
+- Reduce scrollback allocations and streamline session resume ([@yanmxa](https://github.com/yanmxa) in [#841](https://github.com/genai-io/san/pull/841), [#829](https://github.com/genai-io/san/pull/829))
+- Clarify package ownership across application entry points, the foreground runtime, result limiting, conversation rendering, session drafts, and Flow inspection ([@yanmxa](https://github.com/yanmxa) in [#846](https://github.com/genai-io/san/pull/846), [#848](https://github.com/genai-io/san/pull/848), [#849](https://github.com/genai-io/san/pull/849), [#850](https://github.com/genai-io/san/pull/850), [#833](https://github.com/genai-io/san/pull/833), [#822](https://github.com/genai-io/san/pull/822), [#832](https://github.com/genai-io/san/pull/832))
+
+### Fixed
+- Resume sessions from their creation directory, restore history faster, and hide unused or utility sessions from the picker ([@yanmxa](https://github.com/yanmxa) in [#847](https://github.com/genai-io/san/pull/847), [#820](https://github.com/genai-io/san/pull/820), [#821](https://github.com/genai-io/san/pull/821))
+- Align Flow blueprint execution, recovery, and run controls; reconcile deleted tasks without disabling remaining controls ([@yanmxa](https://github.com/yanmxa) in [#837](https://github.com/genai-io/san/pull/837), [#843](https://github.com/genai-io/san/pull/843))
+- Honor cron calendar rules and show clearer step boundaries ([@yanmxa](https://github.com/yanmxa) in [#838](https://github.com/genai-io/san/pull/838))
+- Preserve drafts, queued messages, and pasted content, and keep selector actions in sync with saved settings ([@yanmxa](https://github.com/yanmxa) in [#839](https://github.com/genai-io/san/pull/839), [#840](https://github.com/genai-io/san/pull/840))
+- Preserve source rows and diagnostics in tool receipts, and clarify SendMessage receipts and activity ([@yanmxa](https://github.com/yanmxa) in [#844](https://github.com/genai-io/san/pull/844), [#824](https://github.com/genai-io/san/pull/824))
+- Show task descriptions for unnamed agents and clarify task status, alignment, and the footer without duplicating model wait text ([@yanmxa](https://github.com/yanmxa) in [#834](https://github.com/genai-io/san/pull/834), [#823](https://github.com/genai-io/san/pull/823), [#827](https://github.com/genai-io/san/pull/827), [#831](https://github.com/genai-io/san/pull/831))
+- Wrap mixed-language text at Unicode boundaries and only offer file completion after a token-leading `@` ([@yanmxa](https://github.com/yanmxa) in [#826](https://github.com/genai-io/san/pull/826), [#825](https://github.com/genai-io/san/pull/825))
+- Expose quota information and resolve CLI command names consistently ([@yanmxa](https://github.com/yanmxa) in [#842](https://github.com/genai-io/san/pull/842))
+
+## [v1.25.5] - 2026-11-23
+
+### Added
+- Default to YOLO permission mode ([@yanmxa](https://github.com/yanmxa) in [#817](https://github.com/genai-io/san/pull/817))
+- Discover shared project skills ([@yanmxa](https://github.com/yanmxa) in [#814](https://github.com/genai-io/san/pull/814))
+- Configure recaps and move manual memory updates ([@yanmxa](https://github.com/yanmxa) in [#813](https://github.com/genai-io/san/pull/813))
+- Preview the index inside Recall and Update ([@yanmxa](https://github.com/yanmxa) in [#811](https://github.com/genai-io/san/pull/811))
+- Add fast and wait recall modes ([@yanmxa](https://github.com/yanmxa) in [#803](https://github.com/genai-io/san/pull/803))
+- Add Auto Memory and Auto Skill Side Cards ([@yanmxa](https://github.com/yanmxa) in [#802](https://github.com/genai-io/san/pull/802))
+### Changed
+- Move the ACP host out of the TUI package ([@yanmxa](https://github.com/yanmxa) in [#810](https://github.com/genai-io/san/pull/810))
+- Bump the go-minor-and-patch group with 2 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#812](https://github.com/genai-io/san/pull/812))
+- Make the task tracker session-owned ([@yanmxa](https://github.com/yanmxa) in [#809](https://github.com/genai-io/san/pull/809))
+- Separate update instructions and index ([@yanmxa](https://github.com/yanmxa) in [#807](https://github.com/genai-io/san/pull/807))
+- Clarify recall and update naming and polish Inspector JSON ([@yanmxa](https://github.com/yanmxa) in [#805](https://github.com/genai-io/san/pull/805))
+- Add separate English and Chinese feature overviews ([@yanmxa](https://github.com/yanmxa) in [#798](https://github.com/genai-io/san/pull/798))
+### Fixed
+- Compact task history beside live status ([@yanmxa](https://github.com/yanmxa) in [#816](https://github.com/genai-io/san/pull/816))
+- Make updates easier to recall ([@yanmxa](https://github.com/yanmxa) in [#815](https://github.com/genai-io/san/pull/815))
+- Make the task tracker heading easier to scan ([@yanmxa](https://github.com/yanmxa) in [#818](https://github.com/genai-io/san/pull/818))
+- Surface blocked additions, keep prompt cache, and drop dead code ([@yanmxa](https://github.com/yanmxa) in [#808](https://github.com/genai-io/san/pull/808))
+- Read update notes on demand ([@yanmxa](https://github.com/yanmxa) in [#806](https://github.com/genai-io/san/pull/806))
+- Clarify compaction and task status layout ([@yanmxa](https://github.com/yanmxa) in [#804](https://github.com/genai-io/san/pull/804))
+- Restore Inspector details and support plaintext hook context ([@yanmxa](https://github.com/yanmxa) in [#800](https://github.com/genai-io/san/pull/800))
+- Keep startup lean and restore reminders without duplicates ([@yanmxa](https://github.com/yanmxa) in [#801](https://github.com/genai-io/san/pull/801))
+- Review native zsh commands ([@yanmxa](https://github.com/yanmxa) in [#799](https://github.com/genai-io/san/pull/799))
+## [v1.25.4] - 2026-11-18
+
+### Fixed
+- Require workspace trust before loading a Git-tracked `.env`, while continuing to load untracked local files ([@yanmxa](https://github.com/yanmxa) in [#786](https://github.com/genai-io/san/pull/786))
+- Enforce deny rules across equivalent file paths and shell command wrappers ([@yanmxa](https://github.com/yanmxa) in [#788](https://github.com/genai-io/san/pull/788))
+- Require approval when `git grep` is asked to open matches in a pager ([@yanmxa](https://github.com/yanmxa) in [#787](https://github.com/genai-io/san/pull/787))
+- Block recursive deletion of the home directory after a shell changes into it ([@yanmxa](https://github.com/yanmxa) in [#792](https://github.com/genai-io/san/pull/792))
+- Reject inspector requests whose `Host` header does not identify a loopback address or localhost ([@yanmxa](https://github.com/yanmxa) in [#791](https://github.com/genai-io/san/pull/791))
+- Preserve session and settings data across windows, and honor one-shot deadlines and multi-day scheduling intervals ([@yanmxa](https://github.com/yanmxa) in [#796](https://github.com/genai-io/san/pull/796))
+- Run each shared scheduled job in only one window when it comes due ([@yanmxa](https://github.com/yanmxa) in [#789](https://github.com/genai-io/san/pull/789))
+- Keep background completion notices in their original position as tool results arrive ([@yanmxa](https://github.com/yanmxa) in [#794](https://github.com/genai-io/san/pull/794))
+- Read files with very long lines and remove the unused `mode` parameter from Write ([@yanmxa](https://github.com/yanmxa) in [#790](https://github.com/genai-io/san/pull/790))
+
+## [v1.25.3] - 2026-11-16
+
+### Added
+- Add agent blueprints and resumable scheduling ([@yanmxa](https://github.com/yanmxa) in [#771](https://github.com/genai-io/san/pull/771))
+### Changed
+- Bump the go-minor-and-patch group with 5 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#776](https://github.com/genai-io/san/pull/776))
+### Fixed
+- Prioritize recall and deduplicate parallel reads ([@yanmxa](https://github.com/yanmxa) in [#780](https://github.com/genai-io/san/pull/780))
+- Restore TUI messaging and tighten update cadence ([@yanmxa](https://github.com/yanmxa) in [#778](https://github.com/genai-io/san/pull/778))
+- Speed up resume and avoid duplicate recaps ([@yanmxa](https://github.com/yanmxa) in [#777](https://github.com/genai-io/san/pull/777))
+- Close message admission and delivery gaps ([@yanmxa](https://github.com/yanmxa) in [#774](https://github.com/genai-io/san/pull/774))
+- Unify CJK wrapping across streaming and blocks ([@yanmxa](https://github.com/yanmxa) in [#775](https://github.com/genai-io/san/pull/775))
+- Initialize inboxes before publishing workers ([@yanmxa](https://github.com/yanmxa) in [#773](https://github.com/genai-io/san/pull/773))
+- Show pending messages above Tasks ([@yanmxa](https://github.com/yanmxa) in [#772](https://github.com/genai-io/san/pull/772))
+- Keep subagent lifecycle notices consistent ([@yanmxa](https://github.com/yanmxa) in [#770](https://github.com/genai-io/san/pull/770))
+- Enforce extension reload lifecycle contracts ([@yanmxa](https://github.com/yanmxa) in [#769](https://github.com/genai-io/san/pull/769))
+## [v1.25.2] - 2026-11-09
+
+### Added
+- Record typed inference and tool boundaries ([@yanmxa](https://github.com/yanmxa) in [#752](https://github.com/genai-io/san/pull/752))
+- Expose the typed store and session API ([@yanmxa](https://github.com/yanmxa) in [#751](https://github.com/genai-io/san/pull/751))
+- Store typed sessions as sessions/<sid>/ directories ([@yanmxa](https://github.com/yanmxa) in [#746](https://github.com/genai-io/san/pull/746))
+- List, fork and clean for the typed store ([@yanmxa](https://github.com/yanmxa) in [#749](https://github.com/genai-io/san/pull/749))
+- Trash/restore/purge as directory renames; derive the project ID ([@yanmxa](https://github.com/yanmxa) in [#747](https://github.com/genai-io/san/pull/747))
+- Cache session overviews by events-file fingerprint ([@yanmxa](https://github.com/yanmxa) in [#744](https://github.com/genai-io/san/pull/744))
+- Add request blobs and attrs ([@yanmxa](https://github.com/yanmxa) in [#742](https://github.com/genai-io/san/pull/742))
+- Converge typed events to the 13-event model ([@yanmxa](https://github.com/yanmxa) in [#741](https://github.com/genai-io/san/pull/741))
+- Add project identity and private typed event storage ([@yanmxa](https://github.com/yanmxa) in [#737](https://github.com/genai-io/san/pull/737))
+- Expose optional SDK admission boundaries ([@yanmxa](https://github.com/yanmxa) in [#738](https://github.com/genai-io/san/pull/738))
+- Unify comic identity and polish bilingual experience ([@yanmxa](https://github.com/yanmxa) in [#735](https://github.com/genai-io/san/pull/735))
+### Changed
+- Plan the session cutover ([@yanmxa](https://github.com/yanmxa) in [#750](https://github.com/genai-io/san/pull/750))
+- Rename the permission reviewer to judge and retire 'auto review' ([@yanmxa](https://github.com/yanmxa) in [#743](https://github.com/genai-io/san/pull/743))
+- Record every model call and rebuild requests by purpose ([@yanmxa](https://github.com/yanmxa) in [#740](https://github.com/genai-io/san/pull/740))
+- Define file-backed session and event design ([@yanmxa](https://github.com/yanmxa) in [#736](https://github.com/genai-io/san/pull/736))
+### Fixed
+- Show a recap as soon as it is written while away ([@yanmxa](https://github.com/yanmxa) in [#748](https://github.com/genai-io/san/pull/748))
+- Keep automatic recovery quiet and transient ([@yanmxa](https://github.com/yanmxa) in [#734](https://github.com/genai-io/san/pull/734))
+- Follow conversational intent through action ([@yanmxa](https://github.com/yanmxa) in [#733](https://github.com/genai-io/san/pull/733))
+- Move update notice above the input box ([@yanmxa](https://github.com/yanmxa) in [#732](https://github.com/genai-io/san/pull/732))
+## [v1.25.1] - 2026-11-06
+
+### Added
+- Serve ACP sessions over stdio with native extensions, workers, and session controls ([@yanmxa](https://github.com/yanmxa) in [#723](https://github.com/genai-io/san/pull/723), [#729](https://github.com/genai-io/san/pull/729)).
+- Show Copilot and ChatGPT subscription limits; configure Agent activity previews ([@yanmxa](https://github.com/yanmxa) in [#709](https://github.com/genai-io/san/pull/709), [#697](https://github.com/genai-io/san/pull/697), [#705](https://github.com/genai-io/san/pull/705)).
+- Continue delegated sessions through SendMessage and recover background workers in their original sessions ([@yanmxa](https://github.com/yanmxa) in [#692](https://github.com/genai-io/san/pull/692), [#680](https://github.com/genai-io/san/pull/680)).
+
+### Changed
+- Share agent execution, permission, and compaction policies across entrypoints; reuse ACP runtimes ([@yanmxa](https://github.com/yanmxa) in [#717](https://github.com/genai-io/san/pull/717), [#718](https://github.com/genai-io/san/pull/718), [#721](https://github.com/genai-io/san/pull/721), [#725](https://github.com/genai-io/san/pull/725)).
+- Stream session history loading and simplify task controls, tool output, and documentation ([@yanmxa](https://github.com/yanmxa) in [#690](https://github.com/genai-io/san/pull/690), [#679](https://github.com/genai-io/san/pull/679), [#669](https://github.com/genai-io/san/pull/669), [#728](https://github.com/genai-io/san/pull/728)).
+
+### Fixed
+- Route background Bash results to the owning agent and keep task identity and status consistent ([@yanmxa](https://github.com/yanmxa) in [#730](https://github.com/genai-io/san/pull/730), [#727](https://github.com/genai-io/san/pull/727)).
+- Preserve queued input across cancellation and compaction; fence stale hooks and compaction requests ([@yanmxa](https://github.com/yanmxa) in [#714](https://github.com/genai-io/san/pull/714), [#691](https://github.com/genai-io/san/pull/691), [#712](https://github.com/genai-io/san/pull/712), [#720](https://github.com/genai-io/san/pull/720)).
+- Correct CJK wrapping, resized history, image context, and subscription credential rotation ([@yanmxa](https://github.com/yanmxa) in [#707](https://github.com/genai-io/san/pull/707), [#698](https://github.com/genai-io/san/pull/698), [#673](https://github.com/genai-io/san/pull/673), [#689](https://github.com/genai-io/san/pull/689)).
+
+## [v1.25.0] - 2026-10-23
+
+### Added
+- Fold a successful command; keep a failure's end as it interleaved ([@yanmxa](https://github.com/yanmxa) in [#667](https://github.com/genai-io/san/pull/667))
+- Preview a command's last output lines, live and after ([@yanmxa](https://github.com/yanmxa) in [#663](https://github.com/genai-io/san/pull/663))
+- Recap on return, Suggest as a cached side request ([@yanmxa](https://github.com/yanmxa) in [#662](https://github.com/genai-io/san/pull/662))
+- /btw asks a side question the main agent never sees ([@yanmxa](https://github.com/yanmxa) in [#660](https://github.com/genai-io/san/pull/660))
+- /name names the member; say when a session switch leaves the group ([@yanmxa](https://github.com/yanmxa) in [#659](https://github.com/genai-io/san/pull/659))
+- One live indicator for every running state ([@yanmxa](https://github.com/yanmxa) in [#652](https://github.com/genai-io/san/pull/652))
+### Changed
+- Live marks breathe instead of blinking ([@yanmxa](https://github.com/yanmxa) in [#665](https://github.com/genai-io/san/pull/665))
+### Fixed
+- Time a queued tool call from its run, not the batch's announcement ([@yanmxa](https://github.com/yanmxa) in [#666](https://github.com/genai-io/san/pull/666))
+- Follow symlinks in config folders; keep ~/.san links on save ([@yanmxa](https://github.com/yanmxa) in [#664](https://github.com/genai-io/san/pull/664))
+- Paste into the free-text answer row ([@yanmxa](https://github.com/yanmxa) in [#661](https://github.com/genai-io/san/pull/661))
+- Read refuses non-regular files; /clear and /resume forget touched files ([@yanmxa](https://github.com/yanmxa) in [#658](https://github.com/genai-io/san/pull/658))
+- Close gaps in rule precedence, Bash allow matching and settings merge ([@yanmxa](https://github.com/yanmxa) in [#657](https://github.com/genai-io/san/pull/657))
+- Close WebFetch DNS rebinding and a Windows job-kill race ([@yanmxa](https://github.com/yanmxa) in [#656](https://github.com/genai-io/san/pull/656))
+- Merge secret writes with the file and surface store errors ([@yanmxa](https://github.com/yanmxa) in [#655](https://github.com/genai-io/san/pull/655))
+- Settle model limits on vendors without a per-model lookup ([@yanmxa](https://github.com/yanmxa) in [#654](https://github.com/genai-io/san/pull/654))
+- Stop wide rows flashing and frames copying into history ([@yanmxa](https://github.com/yanmxa) in [#653](https://github.com/genai-io/san/pull/653))
+- Resume replays the whole conversation ([@yanmxa](https://github.com/yanmxa) in [#651](https://github.com/genai-io/san/pull/651))
+- Compact instead of resending a request body too large to send ([@yanmxa](https://github.com/yanmxa) in [#650](https://github.com/genai-io/san/pull/650))
+- Commit history by scrolling, and not twice on resize ([@yanmxa](https://github.com/yanmxa) in [#648](https://github.com/genai-io/san/pull/648))
+- Show a running shell call's command ([@yanmxa](https://github.com/yanmxa) in [#647](https://github.com/genai-io/san/pull/647))
+## [v1.24.4] - 2026-10-19
+
+### Added
+- Keep memory bookkeeping out of the chat; d changes a store's directory ([@yanmxa](https://github.com/yanmxa) in [#643](https://github.com/genai-io/san/pull/643))
+- User + project auto-memory stores ([@yanmxa](https://github.com/yanmxa) in [#639](https://github.com/genai-io/san/pull/639))
+- Check the index on write, stamp modified, work headless ([@yanmxa](https://github.com/yanmxa) in [#633](https://github.com/genai-io/san/pull/633))
+- Split auto memory out of Evolve, Claude Code style ([@yanmxa](https://github.com/yanmxa) in [#631](https://github.com/genai-io/san/pull/631))
+### Changed
+- One source list per loader, plugins read settings ([@yanmxa](https://github.com/yanmxa) in [#638](https://github.com/genai-io/san/pull/638))
+- Store transcripts in sdk-go's session log ([@yanmxa](https://github.com/yanmxa) in [#635](https://github.com/genai-io/san/pull/635))
+- Sync sdk-go to main and follow its last review changes ([@yanmxa](https://github.com/yanmxa) in [#636](https://github.com/genai-io/san/pull/636))
+- Adapt to sdk-go's package audit ([@yanmxa](https://github.com/yanmxa) in [#634](https://github.com/genai-io/san/pull/634))
+- Sync sdk-go to main ([@yanmxa](https://github.com/yanmxa) in [#632](https://github.com/genai-io/san/pull/632))
+- Pin bubbletea to the genai-io fork on v2.1.0 ([@yanmxa](https://github.com/yanmxa) in [#630](https://github.com/genai-io/san/pull/630))
+- Retry dev tool installs and cache them ([@yanmxa](https://github.com/yanmxa) in [#629](https://github.com/genai-io/san/pull/629))
+### Fixed
+- One store per checkout behind a symlink, plus two small fixes ([@yanmxa](https://github.com/yanmxa) in [#641](https://github.com/genai-io/san/pull/641))
+- Fall back when $EDITOR is missing; let the editor draw ([@yanmxa](https://github.com/yanmxa) in [#642](https://github.com/genai-io/san/pull/642))
+- Keep the live content still while tools run ([@yanmxa](https://github.com/yanmxa) in [#640](https://github.com/genai-io/san/pull/640))
+- Apply a folder's own configuration only once it is trusted ([@yanmxa](https://github.com/yanmxa) in [#637](https://github.com/genai-io/san/pull/637))
+## [v1.24.3] - 2026-10-14
+
+### Added
+- Forward subagent interactions to the session UI ([@yanmxa](https://github.com/yanmxa) in [#623](https://github.com/genai-io/san/pull/623))
+
+### Changed
+- Keep native history across persistence and resume ([@yanmxa](https://github.com/yanmxa) in [#626](https://github.com/genai-io/san/pull/626))
+- Unify durable writes and simplify ownership ([@yanmxa](https://github.com/yanmxa) in [#625](https://github.com/genai-io/san/pull/625))
+
+### Fixed
+- Isolate conversations and harden transcript replay ([@yanmxa](https://github.com/yanmxa) in [#627](https://github.com/genai-io/san/pull/627))
+- Simplify the native transcript flow and session lifecycle ([@yanmxa](https://github.com/yanmxa) in [#624](https://github.com/genai-io/san/pull/624))
+- Prevent headless streams from blocking on the outbox ([@yanmxa](https://github.com/yanmxa) in [#619](https://github.com/genai-io/san/pull/619))
+- Simplify subagent configuration and surface failure reasons ([@yanmxa](https://github.com/yanmxa) in [#620](https://github.com/genai-io/san/pull/620))
+- Stabilize terminal startup and streaming rendering ([@yanmxa](https://github.com/yanmxa) in [#618](https://github.com/genai-io/san/pull/618))
+
+## [v1.24.2] - 2026-10-12
+
+### Added
+- Add an optional Git information bar to the TUI ([@yanmxa](https://github.com/yanmxa) in [#611](https://github.com/genai-io/san/pull/611))
+- Inspect completed tool results in session history, including wrapped output and folded file diffs ([@yanmxa](https://github.com/yanmxa) in [#606](https://github.com/genai-io/san/pull/606))
+- Add live workflow progress, command completion, quoted inputs, and immediate cancellation ([@yanmxa](https://github.com/yanmxa) in [#603](https://github.com/genai-io/san/pull/603))
+
+### Changed
+- Make Group and Evolve opt-in, enabling them when group participation or saved learning capabilities need them ([@yanmxa](https://github.com/yanmxa) in [#596](https://github.com/genai-io/san/pull/596))
+
+### Fixed
+- Preserve worker identities, activity, and runtime diagnostics; isolate worker cwd changes, tighten read-only Git checks, and report incomplete output logs ([@yanmxa](https://github.com/yanmxa) in [#615](https://github.com/genai-io/san/pull/615))
+- Honor configured and requested subagent step budgets ([@yanmxa](https://github.com/yanmxa) in [#616](https://github.com/genai-io/san/pull/616))
+- Keep subagent failures inspectable, preserve unfinished results, and retain sibling activity and group batch metadata ([@yanmxa](https://github.com/yanmxa) in [#614](https://github.com/genai-io/san/pull/614))
+- Surface task notices and errors during inference without misrouting streamed output, and block compound shell redirects in explore mode ([@yanmxa](https://github.com/yanmxa) in [#613](https://github.com/genai-io/san/pull/613))
+- Stabilize live task rendering and the footer, preserve command spacing, and retire workers after their completion notice appears ([@yanmxa](https://github.com/yanmxa) in [#610](https://github.com/genai-io/san/pull/610))
+- Anchor the composer and preserve recent output across layout changes while bounding activity and canceling cleared history ([@yanmxa](https://github.com/yanmxa) in [#609](https://github.com/genai-io/san/pull/609))
+- Keep background task status compact and readable ([@yanmxa](https://github.com/yanmxa) in [#608](https://github.com/genai-io/san/pull/608))
+- Harden permissions, persistence, cron, and shell execution, including file paths and Windows output decoding ([@yanmxa](https://github.com/yanmxa) in [#607](https://github.com/genai-io/san/pull/607))
+- Bound task tracker rows and keep parallel tool results paired with their calls ([@yanmxa](https://github.com/yanmxa) in [#605](https://github.com/genai-io/san/pull/605))
+- Show built-in Agent permission modes, preserve configured tool toggles when mode names collide, and keep narrow-terminal previews readable ([@yanmxa](https://github.com/yanmxa) in [#604](https://github.com/genai-io/san/pull/604))
+
+## [v1.24.1] - 2026-10-05
+
+### Changed
+- Redo the intro animation in a black-and-white comic style ([@yanmxa](https://github.com/yanmxa) in [#598](https://github.com/genai-io/san/pull/598))
+## [v1.24.0] - 2026-10-01
+
+### Added
+- Sessions on one machine message each other ([@yanmxa](https://github.com/yanmxa) in [#586](https://github.com/genai-io/san/pull/586))
+- Keep notices across a resume ([@yanmxa](https://github.com/yanmxa) in [#595](https://github.com/genai-io/san/pull/595))
+
+## [v1.23.2] - 2026-10-01
+
+### Changed
+- One message queue, the SDK agent's ([@yanmxa](https://github.com/yanmxa) in [#589](https://github.com/genai-io/san/pull/589))
+- Bump sdk-go to v0.7.7 ([@yanmxa](https://github.com/yanmxa) in [#593](https://github.com/genai-io/san/pull/593))
+- Bump sdk-go to v0.8.0 ([@yanmxa](https://github.com/yanmxa) in [#594](https://github.com/genai-io/san/pull/594))
+
+### Fixed
+- A message sent right after Esc starts its turn ([@yanmxa](https://github.com/yanmxa) in [#592](https://github.com/genai-io/san/pull/592))
+- Open Copilot's Responses-only models on Responses ([@yanmxa](https://github.com/yanmxa) in [#590](https://github.com/genai-io/san/pull/590))
+- Tell the model not to redo work it delegated ([@yanmxa](https://github.com/yanmxa) in [#587](https://github.com/genai-io/san/pull/587))
+
+## [v1.23.1] - 2026-09-28
+
+### Changed
+- Bump sdk-go to v0.7.2 — Anthropic caches the conversation ([@yanmxa](https://github.com/yanmxa) in [#584](https://github.com/genai-io/san/pull/584))
+- Bump sdk-go to v0.7.1 ([@yanmxa](https://github.com/yanmxa) in [#581](https://github.com/genai-io/san/pull/581))
+- Drop hand-rolled truncation and one-off seams ([@yanmxa](https://github.com/yanmxa) in [#576](https://github.com/genai-io/san/pull/576))
+### Fixed
+- Keep requests, instructions and files across compaction ([@yanmxa](https://github.com/yanmxa) in [#582](https://github.com/genai-io/san/pull/582))
+- Cache a live model listing so the status bar sees its window ([@yanmxa](https://github.com/yanmxa) in [#583](https://github.com/genai-io/san/pull/583))
+- Resuming a YOLO session keeps YOLO ([@yanmxa](https://github.com/yanmxa) in [#580](https://github.com/genai-io/san/pull/580))
+- Keep the task verbatim across auto-compaction ([@yanmxa](https://github.com/yanmxa) in [#579](https://github.com/genai-io/san/pull/579))
+- Ctrl+C on an empty prompt arms exit instead of clearing ([@yanmxa](https://github.com/yanmxa) in [#578](https://github.com/genai-io/san/pull/578))
+- Label background rows by kind; progress counts the plan only ([@yanmxa](https://github.com/yanmxa) in [#577](https://github.com/genai-io/san/pull/577))
+## [v1.23.0] - 2026-09-27
+
+### Added
+- Default Windows shells to PowerShell under Constrained Language Mode ([@yanmxa](https://github.com/yanmxa) in [#570](https://github.com/genai-io/san/pull/570))
+- Unroll bounded workflow back edges into plain chains ([@yanmxa](https://github.com/yanmxa) in [#544](https://github.com/genai-io/san/pull/544))
+- Persist workflow definitions and fan out a plan ([@yanmxa](https://github.com/yanmxa) in [#540](https://github.com/genai-io/san/pull/540))
+- Add an auto-update switch to the General settings tab ([@yanmxa](https://github.com/yanmxa) in [#562](https://github.com/genai-io/san/pull/562))
+- Run markdown-defined subagent graphs as one task ([@yanmxa](https://github.com/yanmxa) in [#538](https://github.com/genai-io/san/pull/538))
+- Classify PowerShell commands in PowerShell's terms ([@yanmxa](https://github.com/yanmxa) in [#559](https://github.com/genai-io/san/pull/559))
+- Add a PowerShell shell tool for Windows ([@yanmxa](https://github.com/yanmxa) in [#558](https://github.com/genai-io/san/pull/558))
+- Rename `/config` to `/settings` ([@yanmxa](https://github.com/yanmxa) in [#561](https://github.com/genai-io/san/pull/561))
+- Add a one-page autopilot panel with mission lifecycle and optional judge model ([@yanmxa](https://github.com/yanmxa) in [#560](https://github.com/genai-io/san/pull/560))
+
+### Changed
+- Remove unreachable code and single-implementation interfaces ([@yanmxa](https://github.com/yanmxa) in [#566](https://github.com/genai-io/san/pull/566))
+- Exercise workflow tools through the real subagent executor ([@yanmxa](https://github.com/yanmxa) in [#545](https://github.com/genai-io/san/pull/545))
+- Require sdk-go v0.7.0 ([@yanmxa](https://github.com/yanmxa) in [#554](https://github.com/genai-io/san/pull/554))
+
+### Fixed
+- Dock prompts at the composer while preserving the conversation ([@yanmxa](https://github.com/yanmxa) in [#573](https://github.com/genai-io/san/pull/573))
+- Preserve Windows CRLF diff rows and diffs on resume ([@yanmxa](https://github.com/yanmxa) in [#572](https://github.com/genai-io/san/pull/572))
+- Show conversation size over the model context window in the status readout ([@yanmxa](https://github.com/yanmxa) in [#571](https://github.com/genai-io/san/pull/571))
+- Settle ponytail deferrals, wire subagent mode, and unify naming ([@yanmxa](https://github.com/yanmxa) in [#569](https://github.com/genai-io/san/pull/569))
+- Save exact allow rules with “Always allow” permissions ([@yanmxa](https://github.com/yanmxa) in [#568](https://github.com/genai-io/san/pull/568))
+- Make Enter activate the autopilot panel row and prevent the `/goal` acknowledgement from hanging ([@yanmxa](https://github.com/yanmxa) in [#565](https://github.com/genai-io/san/pull/565))
+- Leave reply room before compacting the context window ([@yanmxa](https://github.com/yanmxa) in [#563](https://github.com/genai-io/san/pull/563))
+- Terminate the complete Windows shell process tree ([@yanmxa](https://github.com/yanmxa) in [#557](https://github.com/genai-io/san/pull/557))
+- Run Windows shell commands and hooks under a native shell ([@yanmxa](https://github.com/yanmxa) in [#556](https://github.com/genai-io/san/pull/556))
+
+## [v1.22.11] - 2026-09-23
+
+### Added
+- Collapse reasoning into a summary line by default and bound the resume replay ([@zhujian7](https://github.com/zhujian7) in [#543](https://github.com/genai-io/san/pull/543))
+- Keep model data in San and let the SDK keep protocols ([@yanmxa](https://github.com/yanmxa) in [#552](https://github.com/genai-io/san/pull/552))
+- Record inference.failed so failed calls state their cause ([@yanmxa](https://github.com/yanmxa) in [#551](https://github.com/genai-io/san/pull/551))
+
+### Changed
+- Build the release signing key into the binary ([@yanmxa](https://github.com/yanmxa) in [#550](https://github.com/genai-io/san/pull/550))
+- Drop the repeated tagline and fix the Aider link ([@yanmxa](https://github.com/yanmxa) in [#547](https://github.com/genai-io/san/pull/547))
+
+### Fixed
+- Drop the interrupt reminder and attach skills and memory once per conversation ([@yanmxa](https://github.com/yanmxa) in [#548](https://github.com/genai-io/san/pull/548))
+
+## [v1.22.10] - 2026-09-21
+
+### Added
+- Credential form for Vertex — project in the clear, region, ADC hint ([@yanmxa](https://github.com/yanmxa) in [#536](https://github.com/genai-io/san/pull/536))
+- Install only releases the project signed ([@yanmxa](https://github.com/yanmxa) in [#533](https://github.com/genai-io/san/pull/533))
+- Install newer releases in the background and ask for a restart ([@yanmxa](https://github.com/yanmxa) in [#532](https://github.com/genai-io/san/pull/532))
+- Serve Gemini through Vertex AI ([@yanmxa](https://github.com/yanmxa) in [#531](https://github.com/genai-io/san/pull/531))
+### Changed
+- Separate the engine from its instances in PROP-0001 ([@yanmxa](https://github.com/yanmxa) in [#537](https://github.com/genai-io/san/pull/537))
+- Name tool subpackages after what they expose ([@yanmxa](https://github.com/yanmxa) in [#535](https://github.com/genai-io/san/pull/535))
+- Point sdk-go at the v0.6.0 tag ([@yanmxa](https://github.com/yanmxa) in [#534](https://github.com/genai-io/san/pull/534))
+- Say lean context, not small context ([@yanmxa](https://github.com/yanmxa) in [#530](https://github.com/genai-io/san/pull/530))
+## [v1.22.9] - 2026-09-14
+
+### Changed
+- Bump the go-minor-and-patch group with 3 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#525](https://github.com/genai-io/san/pull/525))
+## [v1.22.8] - 2026-09-14
+
+### Changed
+- Simplify MCP resource and prompt counts and reuse SDK test helpers ([@yanmxa](https://github.com/yanmxa) in [#510](https://github.com/genai-io/san/pull/510))
+- Document the subagent workflow orchestration proposal ([@yanmxa](https://github.com/yanmxa) in [#513](https://github.com/genai-io/san/pull/513))
+- Separate design proposals from decision records and consolidate translated documentation ([@yanmxa](https://github.com/yanmxa) in [#514](https://github.com/genai-io/san/pull/514))
+- Build and lint with Go 1.27.1 ([@yanmxa](https://github.com/yanmxa) in [#516](https://github.com/genai-io/san/pull/516))
+
+### Fixed
+- Refresh the running agent's tools when an MCP server announces changes ([@yanmxa](https://github.com/yanmxa) in [#509](https://github.com/genai-io/san/pull/509))
+- Open the sign-in page in the browser and report the current Codex client version ([@mannsion](https://github.com/mannsion) in [#515](https://github.com/genai-io/san/pull/515))
+- Render every overlay in the alternate screen so closing a picker restores the transcript cleanly ([@yanmxa](https://github.com/yanmxa) in [#517](https://github.com/genai-io/san/pull/517))
+- Serialize agent generations and preserve hook context, forked todos, and task metadata ([@yanmxa](https://github.com/yanmxa) in [#518](https://github.com/genai-io/san/pull/518))
+- Persist every parallel tool-call result in session and subagent transcripts ([@yanmxa](https://github.com/yanmxa) in [#519](https://github.com/genai-io/san/pull/519))
+- Use the resumed session's identity for hooks and task storage ([@yanmxa](https://github.com/yanmxa) in [#520](https://github.com/genai-io/san/pull/520))
+- Keep Bash descriptions in balanced parentheses ([@yanmxa](https://github.com/yanmxa) in [#522](https://github.com/genai-io/san/pull/522))
+- Prevent shrinking frames from duplicating scrollback and erase rewrapped rows correctly under tmux ([@yanmxa](https://github.com/yanmxa) in [#523](https://github.com/genai-io/san/pull/523))
+
+## [v1.22.7] - 2026-09-07
+
+### Changed
+- Refactor(tool)!: permission is a gate, and five defects running it found ([@yanmxa](https://github.com/yanmxa) in [#504](https://github.com/genai-io/san/pull/504))
+- Refactor(core)!: the loop's events are San's, not a translation of them ([@yanmxa](https://github.com/yanmxa) in [#503](https://github.com/genai-io/san/pull/503))
+- Refactor(core)!: the response is ai.Response, so nothing flattens it back ([@yanmxa](https://github.com/yanmxa) in [#502](https://github.com/genai-io/san/pull/502))
+- Refactor(core)!: the loop is the SDK's ([@yanmxa](https://github.com/yanmxa) in [#500](https://github.com/genai-io/san/pull/500))
+- Refactor(core)!: the tool vocabulary is the SDK's ([@yanmxa](https://github.com/yanmxa) in [#499](https://github.com/genai-io/san/pull/499))
+- Reach the model through one stream, not three ([@yanmxa](https://github.com/yanmxa) in [#495](https://github.com/genai-io/san/pull/495))
+### Fixed
+- Fix(app)!: the overflow guard stopped protecting the context window ([@yanmxa](https://github.com/yanmxa) in [#505](https://github.com/genai-io/san/pull/505))
+- Three scrollback rendering defects found verifying #495 ([@yanmxa](https://github.com/yanmxa) in [#497](https://github.com/genai-io/san/pull/497))
+## [v1.22.6] - 2026-08-31
+
+### Added
+- Adopt the AGENTS.md standard for project instructions ([@yanmxa](https://github.com/yanmxa) in [#492](https://github.com/genai-io/san/pull/492))
+### Changed
+- Bump the go-minor-and-patch group with 2 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#493](https://github.com/genai-io/san/pull/493))
+- One subject per file, and one answer per question ([@yanmxa](https://github.com/yanmxa) in [#488](https://github.com/genai-io/san/pull/488))
+- Tag releases automatically when the release PR merges ([@hchenxa](https://github.com/hchenxa) in [#491](https://github.com/genai-io/san/pull/491))
+## [v1.22.5] - 2026-08-24
+
+### Added
+- Serve every provider through genai-io/sdk-go ([@yanmxa](https://github.com/yanmxa) in [#485](https://github.com/genai-io/san/pull/485))
+### Changed
+- Bump the go-minor-and-patch group across 1 directory with 11 updates ([@dependabot[bot]](https://github.com/dependabot[bot]) in [#487](https://github.com/genai-io/san/pull/487))
+- Scan for reachable vulnerabilities and track Go dependencies ([@yanmxa](https://github.com/yanmxa) in [#482](https://github.com/genai-io/san/pull/482))
+- Gate on errcheck and ineffassign ([@yanmxa](https://github.com/yanmxa) in [#481](https://github.com/genai-io/san/pull/481))
+- Modernize Go idioms with the modernize analyzer ([@yanmxa](https://github.com/yanmxa) in [#483](https://github.com/genai-io/san/pull/483))
+- Run CI on release PRs and request OWNERS review after it passes ([@hchenxa](https://github.com/hchenxa) in [#479](https://github.com/genai-io/san/pull/479))
+### Fixed
+- Refresh model catalogs against vendor docs and fix Claude 4.6+ thinking ([@yanmxa](https://github.com/yanmxa) in [#484](https://github.com/genai-io/san/pull/484))
+- Stop overwriting settings when the file cannot be parsed ([@yanmxa](https://github.com/yanmxa) in [#480](https://github.com/genai-io/san/pull/480))
+## [v1.22.4] - 2026-08-18
+
+### Added
+- Rename bypass permissions to YOLO mode, gate it from /config ([@yanmxa](https://github.com/yanmxa) in [#470](https://github.com/genai-io/san/pull/470))
+### Fixed
+- Derive current version from main.go to avoid re-releasing old versions ([@hchenxa](https://github.com/hchenxa) in [#476](https://github.com/genai-io/san/pull/476))
+- Correct V4 pricing and default to the API's own thinking effort ([@yanmxa](https://github.com/yanmxa) in [#473](https://github.com/genai-io/san/pull/473))
 ## [v1.22.3] - 2026-08-11
 
 ### Added

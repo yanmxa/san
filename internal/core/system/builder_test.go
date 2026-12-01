@@ -9,7 +9,7 @@ import (
 	"github.com/genai-io/san/internal/core"
 )
 
-func TestBuildEnvironmentRendersFacts(t *testing.T) {
+func TestBuildEnvironmentOmitsGitBranch(t *testing.T) {
 	repo := t.TempDir()
 	gitDir := filepath.Join(repo, ".git")
 	if err := os.MkdirAll(gitDir, 0o755); err != nil {
@@ -19,56 +19,12 @@ func TestBuildEnvironmentRendersFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := renderEnvironment(Environment{Cwd: repo})
-	if !strings.Contains(body, "cwd: "+repo) {
-		t.Fatalf("renderEnvironment missing cwd: %q", body)
+	body := renderEnvironment(Environment{Cwd: repo, Shell: "bash"})
+	if !strings.Contains(body, "cwd: "+repo) || !strings.Contains(body, "shell: bash") {
+		t.Fatalf("environment lost execution facts: %q", body)
 	}
-	if !strings.Contains(body, "branch: main") {
-		t.Fatalf("renderEnvironment missing branch: %q", body)
-	}
-}
-
-func TestBuildEnvironmentOmitsBranchOutsideRepo(t *testing.T) {
-	body := renderEnvironment(Environment{Cwd: t.TempDir()})
 	if strings.Contains(body, "branch:") {
-		t.Fatalf("non-repo environment should omit the branch line: %q", body)
-	}
-}
-
-func TestGitBranch(t *testing.T) {
-	repo := t.TempDir()
-	gitDir := filepath.Join(repo, ".git")
-	if err := os.MkdirAll(gitDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/feature/x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Branch resolves from a subdirectory by walking up to the repo root.
-	sub := filepath.Join(repo, "a", "b")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitBranch(sub); got != "feature/x" {
-		t.Errorf("gitBranch = %q, want %q", got, "feature/x")
-	}
-
-	// Linked worktree: .git is a file pointing at the real git dir.
-	wt := t.TempDir()
-	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitBranch(wt); got != "feature/x" {
-		t.Errorf("worktree gitBranch = %q, want %q", got, "feature/x")
-	}
-
-	// Detached HEAD yields the short hash.
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitBranch(repo); got != "0123456 (detached)" {
-		t.Errorf("detached gitBranch = %q, want %q", got, "0123456 (detached)")
+		t.Fatalf("environment should not freeze the current branch: %q", body)
 	}
 }
 
@@ -89,7 +45,7 @@ func TestBuildPromptCaching(t *testing.T) {
 }
 
 func TestBuildPromptOmitsMemory(t *testing.T) {
-	// Memory (CLAUDE.md / SAN.md) no longer lives in the system prompt — it
+	// Memory (AGENTS.md) no longer lives in the system prompt — it
 	// rides on user messages as a <system-reminder> block via the harness's
 	// reminder service so memory edits don't invalidate the cache prefix.
 	sys := Build(core.ScopeMain,
@@ -167,8 +123,8 @@ func TestBuildScopeSubagent_OmitsMainOnlyGuidelines(t *testing.T) {
 	sys := Build(core.ScopeSubagent, WithEnvironment(Environment{Cwd: "/tmp/test"}))
 	prompt := sys.Prompt()
 
-	if strings.Contains(prompt, "<behavior>") {
-		t.Error("subagent scope should not include the behavior part")
+	if !strings.Contains(prompt, cachedSubagent) || strings.Contains(prompt, "<behavior>") {
+		t.Error("subagent should use one prompt without a separate behavior section")
 	}
 }
 
@@ -212,6 +168,28 @@ func TestBuildSubagentIdentityPreservesExplicitSubagentName(t *testing.T) {
 	}
 }
 
+func TestSubagentFinalHandoffGuidance(t *testing.T) {
+	for _, brief := range []SubagentBrief{{}, {AgentName: "reviewer", CustomPrompt: "Review the diff."}} {
+		t.Run(brief.AgentName, func(t *testing.T) {
+			prompt := Build(core.ScopeSubagent, WithSubagentIdentity(brief)).Prompt()
+			for _, want := range []string{
+				"Follow the parent's brief",
+				"Summarize the result",
+				"State what remains unfinished or has not been verified",
+				"Your final response is automatically sent to the parent",
+				"Do not use SendMessage for progress updates or to send the final result separately",
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("subagent prompt missing %q", want)
+				}
+			}
+		})
+	}
+	if strings.Contains(Build(core.ScopeMain).Prompt(), cachedSubagent) {
+		t.Fatal("subagent handoff guidance leaked into main prompt")
+	}
+}
+
 func TestSystemUseDropRefresh(t *testing.T) {
 	sys := Build(core.ScopeMain, WithEnvironment(Environment{Cwd: "/tmp/test"}))
 	first := sys.Prompt()
@@ -251,7 +229,13 @@ func TestCachedTemplatesNonEmpty(t *testing.T) {
 }
 
 func TestCompactPrompt(t *testing.T) {
-	if CompactPrompt() == "" {
-		t.Error("CompactPrompt() should return non-empty string")
+	prompt := CompactPrompt()
+	for _, want := range []string{
+		"Latest user decisions, scoped approvals, accepted known issues",
+		"Mark superseded constraints or blockers",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("compaction prompt missing %q", want)
+		}
 	}
 }

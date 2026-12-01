@@ -1,6 +1,10 @@
 package setting
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/genai-io/san/internal/infra/proc"
+)
 
 func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
 	// Absent key falls back to the factory default.
@@ -34,10 +38,46 @@ func TestWithDefaultDisabledToolsOverlay(t *testing.T) {
 		t.Fatal("explicit enable must override the task-tracker default")
 	}
 
-	// Inter-agent controls ship disabled by default.
-	for _, name := range []string{"SendMessage", "AgentStop"} {
-		if !WithDefaultDisabledTools(nil)[name] {
+	// Steering local workers is available without joining a group, but users
+	// retain the ability to disable messaging explicitly.
+	if IsDefaultDisabledTool("SendMessage") || WithDefaultDisabledTools(nil)["SendMessage"] {
+		t.Fatal("SendMessage must be available for ordinary background workers")
+	}
+	if !WithDefaultDisabledTools(map[string]bool{"SendMessage": true})["SendMessage"] {
+		t.Fatal("explicit messaging disable was ignored")
+	}
+
+	if IsDefaultDisabledTool("Flow") {
+		t.Fatal("Flow is a slash-command service, not a disabled model tool")
+	}
+
+	// Optional tools ship disabled and can be enabled explicitly.
+	for _, name := range []string{"AgentStop", reviewSkillTool} {
+		if !IsDefaultDisabledTool(name) || !WithDefaultDisabledTools(nil)[name] {
 			t.Fatalf("%s should be disabled by default", name)
 		}
+		if WithDefaultDisabledTools(map[string]bool{name: false})[name] {
+			t.Fatalf("explicit enable must override the %s default", name)
+		}
+	}
+}
+
+// On a Windows that also has Git Bash, Bash ships disabled beside the default
+// PowerShell — the /tools panel turns it on.
+func TestSecondShellShipsDisabled(t *testing.T) {
+	shells := proc.Shells()
+	if len(shells) < 2 {
+		t.Skip("this machine offers one shell")
+	}
+	def, second := shells[0].Kind.ToolName(), shells[1].Kind.ToolName()
+	disabled := WithDefaultDisabledTools(nil)
+	if !IsDefaultDisabledTool(second) || !disabled[second] {
+		t.Errorf("%s, the second shell, does not ship disabled", second)
+	}
+	if IsDefaultDisabledTool(def) || disabled[def] {
+		t.Errorf("%s, the default shell, ships disabled", def)
+	}
+	if WithDefaultDisabledTools(map[string]bool{second: false})[second] {
+		t.Errorf("turning %s on in /tools did not override its default", second)
 	}
 }

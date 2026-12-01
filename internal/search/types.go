@@ -51,20 +51,8 @@ func getTimeout(opts SearchOptions) time.Duration {
 
 // Provider is the interface for search providers
 type Provider interface {
-	// Name returns the provider name
-	Name() ProviderName
-
 	// DisplayName returns the human-readable name
 	DisplayName() string
-
-	// RequiresAPIKey returns true if an API key is needed
-	RequiresAPIKey() bool
-
-	// EnvVars returns the environment variable names for credentials
-	EnvVars() []string
-
-	// IsAvailable checks if the provider is configured and ready
-	IsAvailable() bool
 
 	// Search performs a web search
 	Search(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error)
@@ -91,19 +79,19 @@ func AllProviders() []Meta {
 			Name:           ProviderTavily,
 			DisplayName:    "Tavily",
 			RequiresAPIKey: true,
-			EnvVars:        []string{"TAVILY_API_KEY"},
+			EnvVars:        []string{tavilyEnvKey},
 		},
 		{
 			Name:           ProviderSerper,
 			DisplayName:    "Serper (Google)",
 			RequiresAPIKey: true,
-			EnvVars:        []string{"SERPER_API_KEY"},
+			EnvVars:        []string{serperEnvKey},
 		},
 		{
 			Name:           ProviderBrave,
 			DisplayName:    "Brave Search",
 			RequiresAPIKey: true,
-			EnvVars:        []string{"BRAVE_API_KEY"},
+			EnvVars:        []string{braveEnvKey},
 		},
 	}
 }

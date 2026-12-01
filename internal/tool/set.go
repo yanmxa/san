@@ -17,14 +17,16 @@ import (
 // to the worker item that already represents it), and TaskGet would hand it
 // back the main plan it has no business reading.
 // Cron is parent-only for the same reason again: scheduling creates state
-// that outlives the worker and belongs to the session owner.
+// that outlives the worker and belongs to the session owner. ReviewSkill
+// requests a review of the main conversation's completed turn.
 var parentOnlyTools = map[string]bool{
-	ToolAgent:      true,
-	ToolAgentStop:  true,
-	ToolTaskCreate: true,
-	ToolTaskUpdate: true,
-	ToolTaskGet:    true,
-	ToolCron:       true,
+	ToolReviewSkill: true,
+	ToolAgent:       true,
+	ToolAgentStop:   true,
+	ToolTaskCreate:  true,
+	ToolTaskUpdate:  true,
+	ToolTaskGet:     true,
+	ToolCron:        true,
 }
 
 // IsParentOnlyTool reports whether the tool is reserved for the main
@@ -38,15 +40,16 @@ func IsParentOnlyTool(name string) bool {
 // If Static is non-nil, it is returned directly (for fixed agent tool sets).
 // Otherwise, tools are resolved dynamically using the config fields.
 type Set struct {
-	Static         []core.ToolSchema        // fixed tool list (overrides dynamic)
-	Disabled       map[string]bool          // excluded tools
-	MCP            func() []core.ToolSchema // MCP tools getter
-	AgentDirectory func() string            // available-agents listing for the Agent tool description
-	Allow          []string                 // agent allow list (nil = all tools, non-nil = only these)
-	Disallow       []string                 // agent deny list (excluded after allow filtering)
-	IsAgent        bool                     // true for subagent tool sets (excludes parent-only tools)
-	ExtraTools     []core.ToolSchema        // caller-built conditional tools (e.g. Evolve; main agent only)
-	disallowSet    map[string]bool          // eagerly-initialized normalized lookup cache for Disallow
+	Static       []core.ToolSchema        // fixed tool list (overrides dynamic)
+	Disabled     map[string]bool          // excluded tools
+	MCP          func() []core.ToolSchema // MCP tools getter
+	AgentCatalog func() string            // predefined-agent summaries; main conversation only
+	ShellDirHelp string                   // host-specific cwd persistence guidance
+	Allow        []string                 // agent allow list (nil = all tools, non-nil = only these)
+	Disallow     []string                 // agent deny list (excluded after allow filtering)
+	IsAgent      bool                     // true for subagent tool sets (excludes parent-only tools)
+	ExtraTools   []core.ToolSchema        // caller-built conditional tools (e.g. ReviewSkill; main agent only)
+	disallowSet  map[string]bool          // eagerly-initialized normalized lookup cache for Disallow
 }
 
 // Tools returns the resolved tool set for a turn.
@@ -73,9 +76,10 @@ func (s *Set) Tools() []core.ToolSchema {
 // defaultTools returns the full tool set filtered by disabled tools.
 func (s *Set) defaultTools() []core.ToolSchema {
 	tools := GetToolSchemasWith(SchemaOptions{
-		MCPTools:       s.MCP,
-		AgentDirectory: s.AgentDirectory,
-		ExtraTools:     s.ExtraTools,
+		MCPTools:     s.MCP,
+		AgentCatalog: s.AgentCatalog,
+		ShellDirHelp: s.ShellDirHelp,
+		ExtraTools:   s.ExtraTools,
 	})
 
 	filtered := make([]core.ToolSchema, 0, len(tools))
@@ -92,8 +96,8 @@ func (s *Set) defaultTools() []core.ToolSchema {
 // Used for agents with nil Allow (= all tools).
 func (s *Set) agentAllTools() []core.ToolSchema {
 	allTools := GetToolSchemasWith(SchemaOptions{
-		MCPTools:       s.MCP,
-		AgentDirectory: s.AgentDirectory,
+		MCPTools:     s.MCP,
+		ShellDirHelp: s.ShellDirHelp,
 	})
 	filtered := make([]core.ToolSchema, 0, len(allTools))
 	for _, t := range allTools {
@@ -109,7 +113,7 @@ func (s *Set) agentAllTools() []core.ToolSchema {
 // even when listed). MCP tools matching the allow list (e.g.
 // "mcp__server__tool") are also included.
 func (s *Set) agentTools() []core.ToolSchema {
-	allTools := GetToolSchemas()
+	allTools := GetToolSchemasWith(SchemaOptions{ShellDirHelp: s.ShellDirHelp})
 
 	// Build allow set for fast lookup
 	allowSet := make(map[string]bool, len(s.Allow))

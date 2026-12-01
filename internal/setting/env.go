@@ -1,30 +1,23 @@
 // Package env provides a single place to define environment variables that are
 // exported to child processes (Bash tool, hooks, MCP servers, etc.).
 //
-// Every CUBE_* variable is also emitted as a CLAUDE_* alias (so Claude Code
-// plugins work unmodified) and, during the fork transition, a SAN_* alias (so
-// scripts keyed on the old name keep working). Reads accept any of the three,
-// preferring CUBE_, then SAN_, then CLAUDE_.
+// Cube variables are also emitted with the legacy SAN_ and Claude-compatible
+// CLAUDE_ prefixes.
 package setting
 
 import (
-	"fmt"
 	"os"
 )
 
 const (
 	prefix       = "CUBE_"
-	legacyPrefix = "SAN_"    // pre-fork name; still read and re-emitted for compat
-	aliasPrefix  = "CLAUDE_" // Claude Code compatibility alias
+	legacyPrefix = "SAN_"
+	aliasPrefix  = "CLAUDE_"
 )
 
-// aliasPrefixes are the extra prefixes emitted alongside the canonical CUBE_
-// variant. CLAUDE_ keeps Claude Code plugins working; SAN_ keeps scripts from
-// the pre-fork name working.
 var aliasPrefixes = []string{legacyPrefix, aliasPrefix}
 
-// EnvPair creates env entries for a single key=value, returning the canonical
-// CUBE_ variant plus the SAN_ and CLAUDE_ aliases.
+// EnvPair creates env entries for a single key=value, including aliases.
 //
 //	EnvPair("PROJECT_DIR", "/tmp") →
 //	  ["CUBE_PROJECT_DIR=/tmp", "SAN_PROJECT_DIR=/tmp", "CLAUDE_PROJECT_DIR=/tmp"]
@@ -49,17 +42,8 @@ func EnvPairs(kvs ...string) []string {
 	return out
 }
 
-// EnvPairF is like EnvPair but with a formatted suffix on the key.
-//
-//	EnvPairF("PLUGIN_ROOT_%s", "CODEX", "/path") →
-//	  ["CUBE_PLUGIN_ROOT_CODEX=/path", "SAN_PLUGIN_ROOT_CODEX=/path", "CLAUDE_PLUGIN_ROOT_CODEX=/path"]
-func EnvPairF(keyFmt, keyArg, value string) []string {
-	key := fmt.Sprintf(keyFmt, keyArg)
-	return EnvPair(key, value)
-}
-
-// Getenv reads the canonical CUBE_<suffix> variable, falling back to the
-// legacy SAN_<suffix> and then CLAUDE_<suffix> if the canonical name is unset.
+// Getenv prefers CUBE_, then SAN_, then CLAUDE_. An explicit empty value
+// suppresses fallback.
 func Getenv(suffix string) string {
 	if v, ok := os.LookupEnv(prefix + suffix); ok {
 		return v

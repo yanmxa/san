@@ -1,12 +1,14 @@
 package skill
 
 import (
+	"github.com/genai-io/sdk-go/pkg/ai"
+
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/genai-io/san/internal/core"
 	"github.com/genai-io/san/internal/skill"
 	"github.com/genai-io/san/internal/tool"
 	"github.com/genai-io/san/internal/tool/perm"
@@ -44,14 +46,14 @@ func (t *SkillTool) PreparePermission(ctx context.Context, params map[string]any
 	args := tool.GetString(params, "args")
 
 	// Find skill in registry
-	if skill.DefaultIfInit() == nil {
+	if skill.FromContext(ctx) == nil {
 		return nil, fmt.Errorf("skill registry not initialized")
 	}
 
-	sk, ok := skill.Default().Get(skillName)
+	sk, ok := skill.FromContext(ctx).Get(skillName)
 	if !ok {
 		// Try to find by partial match
-		sk = skill.Default().FindByPartialName(skillName)
+		sk = skill.FromContext(ctx).FindByPartialName(skillName)
 		if sk == nil {
 			return nil, fmt.Errorf("skill not found: %s", skillName)
 		}
@@ -106,14 +108,14 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 	args := tool.GetString(params, "args")
 
 	// Find skill in registry
-	if skill.DefaultIfInit() == nil {
+	if skill.FromContext(ctx) == nil {
 		return toolresult.NewErrorResult(t.Name(), "skill registry not initialized")
 	}
 
-	sk, ok := skill.Default().Get(skillName)
+	sk, ok := skill.FromContext(ctx).Get(skillName)
 	if !ok {
 		// Try to find by partial match
-		sk = skill.Default().FindByPartialName(skillName)
+		sk = skill.FromContext(ctx).FindByPartialName(skillName)
 		if sk == nil {
 			return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill not found: %s", skillName))
 		}
@@ -141,7 +143,7 @@ func (t *SkillTool) execute(ctx context.Context, params map[string]any, cwd stri
 	}
 
 	// Load full instructions
-	instructions := sk.GetInstructions()
+	instructions := sk.Instructions()
 	if instructions == "" {
 		return toolresult.NewErrorResult(t.Name(), fmt.Sprintf("skill has no instructions: %s", sk.FullName()))
 	}
@@ -213,14 +215,14 @@ func alreadyInlined(ctx context.Context, fullName string) bool {
 	}
 	msgs := getter()
 	tag := "<command-name>" + fullName + "</command-name>"
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
+	for _, m := range slices.Backward(msgs) {
+
 		// Want the most recent user-typed turn; a tool result is also RoleUser
 		// (it carries a ToolResult), so skip those to avoid stopping on one.
-		if m.Role != core.RoleUser || m.ToolResult != nil {
+		if m.Role != ai.RoleUser || len(m.ToolResults()) > 0 {
 			continue
 		}
-		return strings.HasPrefix(strings.TrimSpace(m.Content), tag)
+		return strings.HasPrefix(strings.TrimSpace(m.Text()), tag)
 	}
 	return false
 }

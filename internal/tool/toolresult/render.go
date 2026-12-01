@@ -3,6 +3,7 @@ package toolresult
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // FileChangeDetails describes an applied Edit or Write for UI rendering.
@@ -16,13 +17,64 @@ type FileChangeDetails struct {
 	TruncatedDiffLines int // diff lines dropped by the storage cap (0 = complete)
 }
 
-// BashDetails preserves failure metadata separately from the model-facing text.
-// The UI uses it to show the process error in the summary without counting or
-// repeating the appended "Error: ..." line as command output.
-type BashDetails struct {
-	Error     string `json:"error"`
-	LineCount int    `json:"lineCount"`
+// LastLines is the end of s, at most n lines; only that end is scanned, as an
+// output may run to thousands.
+func LastLines(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	end := strings.TrimSuffix(s, "\n")
+	start := len(end)
+	for range n {
+		i := strings.LastIndexByte(end[:start], '\n')
+		if i < 0 {
+			return s
+		}
+		start = i
+	}
+	return s[start+1:]
 }
+
+// BashDetails is display metadata kept apart from the model-facing text, which
+// may be cut short and lists stderr after stdout: the process error, the
+// output's real line count, and — for a failure or a short output — its last
+// lines as they interleaved, which the row keeps.
+// A command started in the background has no output yet, only its task ID.
+type BashDetails struct {
+	ShellLabel    string `json:"shellLabel,omitempty"`
+	Error         string `json:"error"`
+	LineCount     int    `json:"lineCount"`
+	Tail          string `json:"tail,omitempty"`
+	TailTruncated bool   `json:"tailTruncated,omitempty"`
+	TaskID        string `json:"taskId,omitempty"`
+}
+
+// AgentIdentity is display-only correlation for a running child agent.
+type AgentIdentity struct {
+	ID        string
+	Name      string
+	CallID    string
+	SessionID string
+}
+
+// AgentDetails keeps display metadata out of the parent model's result text.
+type AgentDetails struct {
+	// Response is worker prose without routing metadata; nil marks older results.
+	Response     *string
+	Identity     AgentIdentity
+	Model        string
+	ToolUses     int
+	InputTokens  int
+	OutputTokens int
+	Duration     time.Duration
+	Activity     []string
+	Error        string
+	Stopped      bool
+	TaskID       string // set only for a background launch
+}
+
+// SendMessageQueuedPrefix identifies an ordinary broker receipt in live and saved results.
+const SendMessageQueuedPrefix = "Message accepted and queued for "
 
 // ToolResult represents the result of a tool execution
 type ToolResult struct {

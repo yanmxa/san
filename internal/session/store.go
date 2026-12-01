@@ -4,357 +4,272 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/genai-io/san/internal/atomicfile"
-	"github.com/genai-io/san/internal/confdir"
-	"github.com/genai-io/san/internal/core"
-	"github.com/genai-io/san/internal/session/transcript"
-	"github.com/genai-io/san/internal/todo"
 )
 
+// Store is one project's typed sessions: a directory per session under
+// sessions/, with their trash, cache and listings. It knows the project it
+// belongs to and nothing about the runtime or the current selection.
 type Store struct {
-	mu              sync.RWMutex
-	cwd             string
-	projectID       string
-	projectDir      string
-	transcriptStore *transcript.FileStore
-
-	// lastEmittedState caches the projected state most recently written for each
-	// session so Save emits only changed paths. Cold-start after a process
-	// restart pays one full snapshot per session (no item in the cache means
-	// every non-default field looks "changed" vs the zero state, which is what
-	// we want — the projector still applies last-wins).
-	lastEmittedState map[string]transcript.State
+	cwd        string
+	projectID  string
+	projectDir string
+	project    *projectIdentity
+	workspace  string
+	closed     atomic.Bool
 }
 
-type Snapshot struct {
-	Metadata SessionMetadata
-	Messages []core.Message
-	Tasks    []todo.Item
-
-	// OmitMessageWrites skips the per-item AppendMessage loop in Save. Used
-	// by the main TUI path where the agent's Recorder already persists every
-	// message in causal order via the OnAppend event — running Save's loop on
-	// top would write a second copy under a different ID (the TUI
-	// ChatMessage.ID, which doesn't match the agent's core.Message.ID).
-	//
-	// The subagent path leaves this false: its agent has no Recorder wired,
-	// so Save is the only writer for those messages.
-	//
-	// Messages are still used to derive title / lastPrompt / messageCount in
-	// NormalizeMetadata regardless of this flag.
-	OmitMessageWrites bool
-}
-
-func NewStore(cwd string) (*Store, error) {
-	homeDir, err := os.UserHomeDir()
+// OpenStore identifies the project containing startDir and opens its store.
+func OpenStore(ctx context.Context, startDir string) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get home directory: %w", err)
 	}
-
-	projectID := encodePath(cwd)
-	projectDir := filepath.Join(confdir.Dir(homeDir), "projects", projectID)
-	if err := os.MkdirAll(projectDir, 0o755); err != nil {
-		return nil, fmt.Errorf("failed to create project directory: %w", err)
-	}
-
-	txStore, err := transcript.NewFileStore(projectDir, projectID)
+	project, err := resolveProject(ctx, home, startDir)
 	if err != nil {
 		return nil, err
 	}
-
-	return &Store{
-		cwd:             cwd,
-		projectID:       projectID,
-		projectDir:      projectDir,
-		transcriptStore: txStore,
-	}, nil
+	store := &Store{cwd: project.InitialCwd, projectID: project.ID, projectDir: project.Root, project: &project, workspace: project.Workspace}
+	return store.initPathLock()
 }
 
-func NewStoreWithDir(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("create session dir: %w", err)
-	}
-	txStore, err := transcript.NewFileStore(dir, encodePath(dir))
-	if err != nil {
-		return nil, fmt.Errorf("create transcript store: %w", err)
-	}
-	return &Store{
-		cwd:             dir,
-		projectID:       encodePath(dir),
-		projectDir:      dir,
-		transcriptStore: txStore,
-	}, nil
-}
-
-func (s *Store) SessionPath(sessionID string) string {
-	if s.transcriptStore != nil {
-		return s.transcriptStore.TranscriptPath(sessionID)
-	}
-	return filepath.Join(s.projectDir, "transcripts", sessionID+".jsonl")
-}
-
-func (s *Store) List() ([]*SessionMetadata, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	items, err := s.transcriptStore.List(context.Background(), s.projectID, transcript.ListOptions{})
-	if err != nil {
+// Initialize the project's stable lock once so readers never add files to a store.
+func (s *Store) initPathLock() (*Store, error) {
+	if err := (library{root: s.projectDir}).withPathLock(func() error { return nil }); err != nil {
 		return nil, err
 	}
-
-	out := make([]*SessionMetadata, 0, len(items))
-	for _, item := range items {
-		meta := transcript.MetadataFromListItem(item, s.cwd)
-		out = append(out, &meta)
-	}
-	return out, nil
+	return s, nil
 }
 
-func (s *Store) GetLatest() (*Snapshot, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	items, err := s.transcriptStore.List(context.Background(), s.projectID, transcript.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	if len(items) == 0 {
-		return nil, fmt.Errorf("no sessions found")
-	}
-	meta := transcript.MetadataFromListItem(items[0], s.cwd)
-	return s.loadSnapshot(context.Background(), meta.ID)
-}
-
-func (s *Store) Delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.transcriptStore.Delete(context.Background(), id); err != nil {
-		return err
-	}
-	_ = os.RemoveAll(s.toolResultsDir(id))
+// Close prevents new operations. Sessions opened from the store must be closed first.
+func (s *Store) Close() error {
+	s.closed.Store(true)
 	return nil
 }
 
-func (s *Store) Load(id string) (*Snapshot, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	sess, err := s.loadSnapshot(context.Background(), id)
-	if err != nil {
-		return nil, err
-	}
-	return sess, nil
-}
-
-// Save persists the snapshot via append-only writes:
-//
-//  1. Start (idempotent; no-op if the transcript already exists)
-//  2. AppendMessage per item (deduped by message ID — cheap re-saves)
-//  3. PatchState with the full projected state (last-wins on read)
-//
-// No file rewrites; each call writes only the records that didn't already
-// exist plus a single state-patch record.
-func (s *Store) Save(sess *Snapshot) error {
-	if sess == nil {
-		return fmt.Errorf("session is nil")
-	}
-
-	// Shell out before acquiring the lock to avoid blocking other store ops.
-	gitBranch := getGitBranch(s.cwd)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.transcriptStore == nil {
-		return fmt.Errorf("transcript store not configured")
-	}
-
-	now := time.Now()
-	NormalizeMetadata(&sess.Metadata, sess.Messages, s.cwd, now)
-
-	ctx := context.Background()
-	id := sess.Metadata.ID
-
-	if err := s.transcriptStore.Start(ctx, transcript.StartCommand{
-		SessionID: id,
-		ProjectID: s.projectID,
-		Cwd:       sess.Metadata.Cwd,
-		Provider:  sess.Metadata.Provider,
-		Model:     sess.Metadata.Model,
-		ParentID:  sess.Metadata.ParentSessionID,
-		Time:      sess.Metadata.CreatedAt,
-	}); err != nil {
+func (s *Store) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	if !sess.OmitMessageWrites {
-		nodes := messagesToNodes(sess.Messages, sess.Metadata.Cwd, sess.Metadata.CreatedAt, gitBranch)
-		for _, n := range nodes {
-			if err := s.transcriptStore.AppendMessage(ctx, transcript.AppendMessageCommand{
-				SessionID: id,
-				MessageID: n.ID,
-				ParentID:  n.ParentID,
-				Time:      n.Time,
-				GitBranch: n.GitBranch,
-				Role:      n.Role,
-				Content:   n.Content,
-			}); err != nil {
-				return err
-			}
-		}
-	}
-
-	next := transcript.State{
-		Title:      sess.Metadata.Title,
-		LastPrompt: sess.Metadata.LastPrompt,
-		Tag:        sess.Metadata.Tag,
-		Mode:       sess.Metadata.Mode,
-		AutoPilot:  sess.Metadata.AutoPilot,
-		Tasks:      transcript.TrackerItemViewsFromItems(sess.Tasks),
-	}
-	if s.lastEmittedState == nil {
-		s.lastEmittedState = make(map[string]transcript.State)
-	}
-	// On the first save in this process the cache is cold; without
-	// rehydrating prev from disk, a clear (e.g. title "Foo" → "") would
-	// look like zero→zero and emit no op, leaving the stale value on disk.
-	prev, hadPrev := s.lastEmittedState[id]
-	if !hadPrev {
-		if loaded, err := s.transcriptStore.LoadState(ctx, id); err == nil {
-			prev = loaded
-		}
-	}
-	ops := transcript.StateOpsDiff(prev, next)
-	if err := s.transcriptStore.PatchState(ctx, transcript.PatchStateCommand{
-		SessionID: id,
-		Time:      now,
-		Ops:       ops,
-	}); err != nil {
-		return err
-	}
-	s.lastEmittedState[id] = next
-	// End of a turn (main path) or of a subagent's message dump: flush the
-	// index mutations the appends above staged in memory to disk in one write.
-	if err := s.transcriptStore.FlushIndex(); err != nil {
-		return err
+	if s.closed.Load() {
+		return ErrClosed
 	}
 	return nil
 }
 
-// FlushIndex writes any transcript-index mutations the hot append path staged
-// in memory out to disk. Callers invoke it on shutdown; Save already flushes at
-// each turn boundary. The in-memory index stays authoritative for in-process
-// reads, and a crash that loses an unflushed update is recovered by the
-// rebuild-from-transcripts path on the next List.
-func (s *Store) FlushIndex() error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.transcriptStore == nil {
-		return nil
+func (s *Store) checkID(ctx context.Context, id string) error {
+	if err := s.check(ctx); err != nil {
+		return err
 	}
-	return s.transcriptStore.FlushIndex()
+	return ValidateStorageID(id)
 }
 
-func (s *Store) Fork(sourceID string) (*Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// CreateOptions fixes a session's identity. Omitted values use the store's
+// workspace and startup directory, agent "main", and a generated ID.
+type CreateOptions struct {
+	ID         string
+	Workspace  string
+	InitialCWD string
+	AgentID    string
+	Config     *EventConfig
+	Parent     *ParentLink
+	CreatedAt  time.Time
+}
 
-	newID := generateSessionID()
-	if err := s.transcriptStore.Fork(context.Background(), transcript.ForkCommand{
-		SourceSessionID: sourceID,
-		NewSessionID:    newID,
-		Time:            time.Now(),
-	}); err != nil {
+// Create commits the identity before returning its writer handle.
+func (s *Store) Create(ctx context.Context, opts CreateOptions) (*Session, error) {
+	return s.create(ctx, opts, false)
+}
+
+// CreateChild publishes the parent if needed and creates a linked session.
+func (s *Session) CreateChild(ctx context.Context, callID string, opts CreateOptions) (*Session, error) {
+	if err := s.Save(ctx); err != nil {
 		return nil, err
 	}
-	forked, err := s.loadSnapshot(context.Background(), newID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load forked session: %w", err)
-	}
-	return forked, nil
+	opts.Parent = &ParentLink{Session: s.ID(), CallID: callID}
+	return s.store.Create(ctx, opts)
 }
 
-func (s *Store) PersistToolResult(sessionID, toolCallID, content string) error {
-	// Sanitize both sessionID and toolCallID to prevent path traversal
-	safeSessionID := filepath.Base(sessionID)
-	if safeSessionID == "." || safeSessionID == "/" || safeSessionID == "" {
-		return fmt.Errorf("invalid session ID: %q", sessionID)
-	}
-	safeName := filepath.Base(toolCallID)
-	if safeName == "." || safeName == "/" || safeName == "" {
-		return fmt.Errorf("invalid tool call ID: %q", toolCallID)
-	}
-	dir := s.toolResultsDir(safeSessionID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("failed to create tool result dir: %w", err)
-	}
-	return atomicfile.Write(filepath.Join(dir, safeName), []byte(content), 0o644)
+// NewDraft opens a fresh session without a transcript on disk. State and
+// annotations stay in memory until an activity is recorded or Save is called.
+func (s *Store) NewDraft(ctx context.Context, opts CreateOptions) (*Session, error) {
+	return s.create(ctx, opts, true)
 }
 
-func (s *Store) SaveSubagentConversation(parentSessionID, title, modelID, cwd string, messages []core.Message) (string, string, error) {
-	if len(messages) == 0 {
-		return "", "", nil
+func (s *Store) create(ctx context.Context, opts CreateOptions, draft bool) (*Session, error) {
+	if opts.ID == "" {
+		opts.ID = NewSessionID()
 	}
-	if title == "" {
-		title = "Subagent"
+	if err := s.checkID(ctx, opts.ID); err != nil {
+		return nil, err
 	}
-	if cwd == "" {
-		cwd = s.cwd
+	if opts.Workspace == "" {
+		opts.Workspace = s.workspace
 	}
-
-	sess := &Snapshot{
-		Metadata: SessionMetadata{
-			Title:           title,
-			Model:           modelID,
-			Cwd:             cwd,
-			ParentSessionID: parentSessionID,
-		},
-		Messages: messages,
+	if opts.InitialCWD == "" {
+		opts.InitialCWD = s.cwd
 	}
-	if err := s.Save(sess); err != nil {
-		return "", "", err
+	if opts.AgentID == "" {
+		opts.AgentID = "main"
 	}
-	return sess.Metadata.ID, s.SessionPath(sess.Metadata.ID), nil
-}
-
-func (s *Store) toolResultsDir(sessionID string) string {
-	return filepath.Join(s.projectDir, "blobs", "tool-result", sessionID)
-}
-
-func (s *Store) loadSnapshot(ctx context.Context, sessionID string) (*Snapshot, error) {
-	if s.transcriptStore == nil || sessionID == "" {
-		return nil, fmt.Errorf("session not found: %s", sessionID)
+	if opts.CreatedAt.IsZero() {
+		opts.CreatedAt = time.Now()
 	}
-	tx, err := s.transcriptStore.Load(ctx, sessionID)
-	if err != nil {
-		return nil, fmt.Errorf("load transcript %s: %w", sessionID, err)
-	}
-	if tx == nil {
-		return nil, fmt.Errorf("session not found: %s", sessionID)
-	}
-	transcript.HydrateToolResultNodes(tx.ID, tx.Messages, func(toolCallID string) (string, error) {
-		data, err := os.ReadFile(filepath.Join(s.toolResultsDir(tx.ID), toolCallID))
+	validation := EventValidationContext{}
+	if opts.Parent != nil {
+		if err := ValidateStorageID(opts.Parent.Session); err != nil {
+			return nil, err
+		}
+		parent, err := s.readEvents(ctx, opts.Parent.Session, nil)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		return string(data), nil
+		ancestors := []string{opts.Parent.Session}
+		if link := parent.projection.Identity().Parent; link != nil {
+			ancestors = append(ancestors, parent.validation.ParentAncestors[link.Session]...)
+		}
+		validation.ParentAncestors = map[string][]string{opts.Parent.Session: ancestors}
+	}
+	create := Event{Seq: 1, Type: EventSessionCreate, SchemaVersion: 1, Time: opts.CreatedAt.UnixMilli(),
+		Payload: SessionCreatePayload{ProjectID: s.projectID, Workspace: opts.Workspace,
+			InitialCWD: opts.InitialCWD, AgentID: opts.AgentID, Config: opts.Config, Parent: opts.Parent}}
+	if draft {
+		prepared, err := s.prepareSession(ctx, "create", opts.ID, create, validation)
+		if err != nil {
+			return nil, err
+		}
+		writer := prepared.owner
+		writer.state.projection, writer.state.validation = prepared.projection, prepared.validation
+		return &Session{store: s, writer: writer, draft: true}, nil
+	}
+	var writer *eventSession
+	err := (library{root: s.projectDir}).withLock(ctx, opts.ID, func() error {
+		var err error
+		writer, err = s.createSession(ctx, "create", opts.ID, create, validation)
+		return err
 	})
-	sess := &Snapshot{
-		Metadata: transcript.MetadataFromTranscript(tx),
-		Messages: messagesFromNodes(tx.Messages),
-		Tasks:    transcript.TrackerItemsFromView(tx.State.Tasks),
+	if err != nil {
+		return nil, err
 	}
+	return &Session{store: s, writer: writer}, nil
+}
 
-	if sess.Metadata.Title == "" {
-		sess.Metadata.Title = GenerateTitle(sess.Messages)
+// Open validates the committed prefix, then claims the existing writer.
+// It preserves stored identity and never restores permissions or executes work.
+func (s *Store) Open(ctx context.Context, id string) (*Session, error) {
+	if err := s.checkID(ctx, id); err != nil {
+		return nil, err
 	}
-	if sess.Metadata.LastPrompt == "" {
-		sess.Metadata.LastPrompt = ExtractLastUserText(sess.Messages)
+	var writer *eventSession
+	err := (library{root: s.projectDir}).withLock(ctx, id, func() error {
+		var err error
+		writer, err = s.openSession(ctx, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return sess, nil
+	return &Session{store: s, writer: writer}, nil
+}
+
+// ForkOptions selects an inclusive event prefix; Seq zero copies the whole log.
+type ForkOptions struct {
+	ID  string // generated when omitted
+	Seq uint64
+}
+
+// Fork publishes the current session if needed, then copies its committed history.
+func (s *Session) Fork(ctx context.Context, opts ForkOptions) (*Session, error) {
+	if err := s.Save(ctx); err != nil {
+		return nil, err
+	}
+	return s.store.Fork(ctx, s.ID(), opts)
+}
+
+func (s *Store) Fork(ctx context.Context, id string, opts ForkOptions) (*Session, error) {
+	if err := s.checkID(ctx, id); err != nil {
+		return nil, err
+	}
+	if opts.ID == "" {
+		opts.ID = NewSessionID()
+	}
+	var writer *eventSession
+	err := (library{root: s.projectDir}).withLock(ctx, opts.ID, func() error {
+		var err error
+		writer, err = s.forkSession(ctx, id, opts.ID, opts.Seq, time.Now())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Session{store: s, writer: writer}, nil
+}
+
+// Get reads a live session's generated overview without taking its writer.
+// User-chosen titles and other attributes are available on ListItem.
+func (s *Store) Get(ctx context.Context, id string) (Overview, error) {
+	if err := s.checkID(ctx, id); err != nil {
+		return Overview{}, err
+	}
+	return s.overview(ctx, id)
+}
+
+func (s *Store) List(ctx context.Context, query ListQuery) (ListPage, error) {
+	if err := s.check(ctx); err != nil {
+		return ListPage{}, err
+	}
+	return s.listOverviews(ctx, query)
+}
+
+// SetAttrs publishes the current session if needed and changes its attributes.
+func (s *Session) SetAttrs(ctx context.Context, patch AttrsPatch) error {
+	if err := s.Save(ctx); err != nil {
+		return err
+	}
+	return s.store.SetAttrs(ctx, s.ID(), patch)
+}
+
+// SetAttrs changes user intent without taking the conversation's writer lock.
+func (s *Store) SetAttrs(ctx context.Context, id string, patch AttrsPatch) error {
+	if err := s.checkID(ctx, id); err != nil {
+		return err
+	}
+	return (library{root: s.projectDir}).withLock(ctx, id, func() error {
+		if _, err := os.Stat(s.eventsPath(id)); err != nil {
+			return err
+		}
+		_, err := updateAttrs(s.sessionDir(id), patch)
+		return err
+	})
+}
+
+// Delete moves a closed, unpinned session to trash; it does not purge it.
+func (s *Store) Delete(ctx context.Context, id string) error {
+	if err := s.checkID(ctx, id); err != nil {
+		return err
+	}
+	return (library{root: s.projectDir}).trash(ctx, id, time.Now())
+}
+
+func (s *Store) Restore(ctx context.Context, id string) error {
+	if err := s.checkID(ctx, id); err != nil {
+		return err
+	}
+	return (library{root: s.projectDir}).restore(ctx, id)
+}
+
+func (s *Store) Clean(ctx context.Context, opts CleanOptions) (CleanResult, error) {
+	if err := s.check(ctx); err != nil {
+		return CleanResult{}, err
+	}
+	for _, id := range opts.IDs {
+		if err := ValidateStorageID(id); err != nil {
+			return CleanResult{}, err
+		}
+	}
+	return s.clean(ctx, opts)
 }

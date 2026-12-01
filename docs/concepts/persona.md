@@ -191,7 +191,7 @@ merger; the two selections apply in-memory while the persona is active.
 The load order (lowest → highest, see `internal/setting/settings.go`):
 
 ```
-~/.claude → ~/.cube → .claude → .san → *.local.json → [PERSONA] → env/CLI → managed
+~/.claude → ~/.cube → .claude → .cube → *.local.json → [PERSONA] → env/CLI → managed
                                                           ▲
                                           persona overlay: overrides all config files,
                                           below explicit CLI args and managed (immutable)
