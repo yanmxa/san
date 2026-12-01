@@ -12,6 +12,6 @@ Cube follows [genai-io/san](https://github.com/genai-io/san) while keeping its o
 
 ## Upstream sync
 
-`.github/workflows/upstream-sync.yml` checks `genai-io/san#main` on Sundays at 22:00 UTC. `knowledge/mappings.yaml` records the upstream checkpoint. A full sync should use a merge commit so Git tracks which upstream history has been included; preserve Cube's binary and config compatibility when resolving conflicts.
+`.github/workflows/upstream-sync.yml` checks `genai-io/san#main` on Sundays at 22:00 UTC. `knowledge/mappings.yaml` records the upstream checkpoint. Keep Cube's binary and config compatibility, and leave Cube's existing skill definitions unchanged. Do not import upstream project skills or examples that embed them. Squash scoped sync PRs so excluded files stay out of Cube's commit history.
 
 An upstream sync does not publish a Cube release. Cube's updater must use a Cube-owned signing key, never San's. See [release operations](../docs/operations/release.md) before tagging or publishing.
