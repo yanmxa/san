@@ -68,7 +68,7 @@ func (h *Host) Submit(raw string) {
 	// While a turn is streaming, compacting, summarizing a branch, or a Flow lease
 	// is capturing, only side commands (/btw, /recap, /group) and /flow stop execute
 	// immediately; all other slash commands and prompts queue until the boundary finishes.
-	if h.queueBusy() {
+	if h.foregroundBusy() {
 		if isSideCommand(text) || isFlowStopCommand(text) {
 			h.recordInputHistory(text, false)
 			h.handleSlashCommand(text)
@@ -223,7 +223,7 @@ func (h *Host) drainMidTurnQueue(ctx context.Context) {
 	}
 }
 
-func (h *Host) queueBusy() bool {
+func (h *Host) foregroundBusy() bool {
 	return h.streaming || h.compacting || h.branchSummarizing || h.flowMainCapturing()
 }
 
@@ -997,7 +997,7 @@ func (h *Host) finishStreaming(stopErr error, result core.Result, flowOwned bool
 }
 
 func (h *Host) drainPendingQueue() bool {
-	if h.queueBusy() {
+	if h.foregroundBusy() {
 		return false
 	}
 	item, ok := h.pendingQueue.shift()
@@ -1011,7 +1011,7 @@ func (h *Host) drainPendingQueue() bool {
 }
 
 func (h *Host) drainIdleQueues() bool {
-	if h.queueBusy() {
+	if h.foregroundBusy() {
 		return false
 	}
 	if h.drainPendingQueue() {
