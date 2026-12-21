@@ -257,13 +257,13 @@ func TestModelPickerAutoVirtualProviderAutoTabAndSlotsTab(t *testing.T) {
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyLeft})
 	foldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(foldedAuto, "› Auto · Virtual Provider") || strings.Contains(foldedAuto, "low / high") {
-		t.Fatalf("expected Auto · Virtual Provider to fold with ←:\n%s", foldedAuto)
+	if !strings.Contains(foldedAuto, "▎ › Auto · Virtual Provider") || strings.Contains(foldedAuto, "▸ ›") || strings.Contains(foldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to fold with ← using focus bar ▎ (no double arrows):\n%s", foldedAuto)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyRight})
 	unfoldedAuto := ansi.Strip(strings.Join(p.Render(ctx, 96), "\n"))
-	if !strings.Contains(unfoldedAuto, "▾ Auto · Virtual Provider") || !strings.Contains(unfoldedAuto, "low / high") {
-		t.Fatalf("expected Auto · Virtual Provider to unfold with →:\n%s", unfoldedAuto)
+	if !strings.Contains(unfoldedAuto, "▎ ▾ Auto · Virtual Provider") || strings.Contains(unfoldedAuto, "▸ ▾") || !strings.Contains(unfoldedAuto, "low / high") {
+		t.Fatalf("expected Auto · Virtual Provider to unfold with → using focus bar ▎ (no double arrows):\n%s", unfoldedAuto)
 	}
 	p.HandleKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '})
 	if !p.rows[p.selected].collapsed {
@@ -806,6 +806,9 @@ func TestModelPickerSlotsEdgeCasesScrollMousePasteAndMultiAuth(t *testing.T) {
 	activeSplit := ansi.Strip(strings.Join(p.Render(tallCtx, 96), "\n"))
 	if !strings.Contains(activeSplit, "  │  ") || !strings.Contains(activeSplit, "Reflect · Recall  ") || !strings.Contains(activeSplit, "Type to filter models for Recall...") || strings.Contains(activeSplit, "Assign Reflect") {
 		t.Fatalf("expected 2-pane split to keep steady role title with unified top search bar:\n%s", activeSplit)
+	}
+	if strings.Count(activeSplit, "▎") != 1 || !strings.Contains(activeSplit, "│ ○    Recall") {
+		t.Fatalf("expected single ▎ focus bar on active right pane and calm │ pin on left role:\n%s", activeSplit)
 	}
 	// Narrow single-column active picker shows top search bar.
 	narrowActive := ansi.Strip(strings.Join(p.Render(narrowCtx, 70), "\n"))
