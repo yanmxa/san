@@ -783,21 +783,19 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 	}
 
 	var panel *overlay.ToolsMCPPanel
-	var statusGen uint64
 	var statusTimer *time.Timer
 	flashStatus := func(text string, isErr bool) {
-		statusGen++
-		gen := statusGen
 		if statusTimer != nil {
 			statusTimer.Stop()
 			statusTimer = nil
 		}
 		panel.SetStatus(text, isErr)
+		gen := panel.StatusGen()
 		if !isErr && h.engine != nil {
 			statusTimer = time.AfterFunc(2500*time.Millisecond, func() {
 				h.engine.Update(func() {
-					if statusGen == gen {
-						panel.ClearStatus()
+					if h.activeOverlayComp == panel {
+						panel.ClearStatusIfGen(gen)
 					}
 				})
 			})
@@ -914,7 +912,8 @@ func (h *Host) openToolsMCPPanel(initialTab int) {
 			}
 			if h.settings != nil {
 				if err := h.settings.UpdateDeferredToolAt(entry.ID, nextPtr, setting.ScopeUser); err != nil {
-					panel.SetStatus(err.Error(), true)
+					panel.Reload(build())
+					flashStatus(err.Error(), true)
 					return
 				}
 				_ = h.settings.Reload(h.cwd)
