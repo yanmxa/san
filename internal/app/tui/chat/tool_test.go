@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,9 +313,10 @@ func TestToolCallAgentActivityScalesWithWidth(t *testing.T) {
 
 func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
 	ctx := tui.RenderContext{Theme: DarkTheme()}
-	tc := NewToolCall("ts-1", tool.ToolToolScript, `{"code":"const x = await tools.call('mcp__github__list_prs');\nreturn x;"}`, 4, 4)
-	tc.SetResult(`[{"pr":1}]`, false, &toolscript.RunResult{
-		Value: `[{"pr":1}]`,
+	code := "const files = ['a.txt', 'b.txt'];\nconst res = await Promise.all(files.map(f => tools.call('Read', { file_path: f })));\nconst counts = res.map(s => s.length);\nreturn { counts };"
+	tc := NewToolCall("ts-1", tool.ToolToolScript, fmt.Sprintf(`{"code":%q}`, code), 4, 4)
+	tc.SetResult(`{"counts":[10,20]}`, false, &toolscript.RunResult{
+		Value: `{"counts":[10,20]}`,
 		Calls: []toolscript.CallSummary{
 			{Name: "mcp__github__list_prs", DurationMs: 120},
 			{Name: "mcp__github__get_checks", DurationMs: 200},
@@ -322,13 +324,23 @@ func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
 		},
 		Elapsed: 1200 * time.Millisecond,
 	})
-	plain := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
-	if strings.Contains(plain, "const x =") {
-		t.Fatalf("ToolScript collapsed header leaked raw JS code:\n%s", plain)
+	rawCollapsed := strings.Join(tc.Render(ctx, 100), "\n")
+	plain := ansi.Strip(rawCollapsed)
+	if !strings.Contains(rawCollapsed, "\x1b[") {
+		t.Fatalf("expected syntax highlighting ANSI escapes in ToolScript card:\n%q", rawCollapsed)
 	}
-	for _, want := range []string{"ToolScript", "3 calls", "github · list_prs", "github · get_checks ×2", "1.2s"} {
+	for _, want := range []string{"// ToolScript · js", "3 calls", "github · list_prs", "github · get_checks ×2", "1.2s", "const files", "… +1 line", `{"counts":[10,20]}`} {
 		if !strings.Contains(plain, want) {
-			t.Fatalf("ToolScript summary missing %q:\n%s", want, plain)
+			t.Fatalf("ToolScript collapsed card missing %q:\n%s", want, plain)
 		}
+	}
+	if strings.Contains(plain, "return { counts };") {
+		t.Fatalf("collapsed 3-line preview should fold 4th script line:\n%s", plain)
+	}
+
+	tc.SetExpanded(true)
+	expanded := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
+	if !strings.Contains(expanded, "return { counts };") {
+		t.Fatalf("expanded ToolScript card should show full script:\n%s", expanded)
 	}
 }
