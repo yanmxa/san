@@ -4,16 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/genai-io/sdk-go/pkg/agent/toolscript"
 	"github.com/genai-io/tui-go/ansi"
 	"github.com/genai-io/tui-go/theme"
 )
 
-const (
-	maxCollapsedScriptLines  = 3
-	maxCollapsedScriptOutput = 2
-)
+const maxCollapsedScriptOutput = 2
 
 func parseToolScriptCode(input string) string {
 	var params struct {
@@ -42,31 +40,26 @@ func applySurfaceBg(styled, bgPrefix string) string {
 	return bgPrefix + strings.ReplaceAll(styled, "\x1b[0m", "\x1b[0m"+bgPrefix) + "\x1b[0m"
 }
 
-// renderToolScriptCard renders ToolScript (ES2023 JS in QuickJS Wasm) in the
-// same visual language as renderShellCard:
-//   - col-0 unified ● timeline dot
-//   - full-width SurfaceBg syntax-highlighted JS code block with header tag,
-//     3-line collapsed preview (full script on Ctrl+E / click), and summary badge
-//   - quiet │ / └ rail below for live child calls or distilled return output
+// renderToolScriptCard renders ToolScript as a sandboxed tool orchestrator,
+// visually distinct from Bash shell cards:
+//   - collapsed (default): open-canvas header + quiet │ / └ rail foregrounding
+//     orchestrated child tools (✓/✗/◐) and the distilled return output, without
+//     raw JS code clutter
+//   - expanded (Ctrl+E / click): full syntax-highlighted JS sandbox block plus
+//     per-call timing/error trace and full output
 func (t *ToolCall) renderToolScriptCard(th *theme.Theme, cols int) []string {
 	if cols <= 0 {
 		cols = 80
 	}
 	code := parseToolScriptCode(t.call.Input)
-	if code == "" {
-		code = "// (empty script)"
-	}
 
 	cmdBg := th.SurfaceBg
-	dotClr := th.Dim
 	railClr := th.Border
 	switch t.status {
 	case ToolError:
 		cmdBg = errorSurfaceBg(th)
-		dotClr = th.Error
 		railClr = th.Error
 	case ToolAwaitingApproval:
-		dotClr = th.Warning
 		railClr = th.Warning
 	}
 
@@ -79,72 +72,179 @@ func (t *ToolCall) renderToolScriptCard(th *theme.Theme, cols int) []string {
 
 	leftMargin := min(2, max(0, cols-2))
 	rightMargin := min(2, max(0, cols-leftMargin-3))
+	effectiveOutW := max(1, cols-rightMargin)
+	const outIndentW = 4 // "  │ " / "  └ "
+	outRoom := max(1, effectiveOutW-outIndentW)
+	contPrefix := strings.Repeat(" ", leftMargin)
+
+	outRows, omittedOutLabel := t.toolScriptOutputRows(rawContent, outRoom)
+	allowExpandHint := !t.dockedModal && t.status != ToolAwaitingApproval
+	t.foldable = t.expanded || code != "" || omittedOutLabel != "" || (rr != nil && len(rr.Calls) > 0)
+	t.headerRows = 1
+
+	showHeaderHint := !t.expanded && allowExpandHint && t.foldable && omittedOutLabel == "" && t.status != ToolRunning
+	rows := []string{
+		t.renderToolScriptHeader(th, rr, rawContent, effectiveOutW, showHeaderHint),
+	}
+
+	if t.decision != nil {
+		rows = append(rows, renderDecisionLines(th, t.decision, t.expanded || t.status == ToolError, effectiveOutW)...)
+	}
+
+	if t.expanded {
+		scriptSrc := code
+		if scriptSrc == "" {
+			scriptSrc = "// (empty script)"
+		}
+		rows = append(rows, renderToolScriptCodeBlock(th, scriptSrc, cmdBg, leftMargin, rightMargin, cols)...)
+	}
+
+	var railItems []string
+	switch t.status {
+	case ToolRunning:
+		railItems = append(railItems, renderToolScriptLiveLines(th, t.progress, outRoom)...)
+	case ToolAwaitingApproval:
+		// Header already communicates approval state; expanded view shows the script above.
+	default:
+		if rr != nil && len(rr.Calls) > 0 {
+			if t.expanded {
+				railItems = append(railItems, renderToolScriptCallsExpanded(th, rr.Calls, outRoom)...)
+			} else if summaryLine := renderToolScriptCallsSummary(th, rr.Calls, outRoom); summaryLine != "" {
+				railItems = append(railItems, summaryLine)
+			}
+		}
+		outClr := th.Muted
+		if t.status == ToolError {
+			outClr = th.Error
+		}
+		for _, ol := range outRows {
+			railItems = append(railItems, th.Fg(outClr, ol))
+		}
+		if omittedOutLabel != "" {
+			hint := appendExpandHint(omittedOutLabel, outRoom, allowExpandHint)
+			railItems = append(railItems, th.Style().Fg(th.Dim).Italic().Render(hint))
+		}
+	}
+
+	closed := t.status == ToolDone || t.status == ToolError
+	for i, item := range railItems {
+		marker := "│ "
+		if closed && i == len(railItems)-1 {
+			marker = "└ "
+		}
+		line := contPrefix + th.Fg(railClr, marker) + item
+		rows = append(rows, ansi.Truncate(line, effectiveOutW, ""))
+	}
+	return rows
+}
+
+func (t *ToolCall) renderToolScriptHeader(th *theme.Theme, rr *toolscript.RunResult, rawContent string, maxW int, showExpandHint bool) string {
+	var dot string
+	switch t.status {
+	case ToolRunning:
+		dot = LiveDot(th, t.frame) + " "
+	case ToolError:
+		dot = th.Fg(th.Error, "● ")
+	case ToolAwaitingApproval:
+		dot = th.Fg(th.Warning, "● ")
+	default:
+		dot = th.Fg(th.Dim, "● ")
+	}
+
+	sep := th.Fg(th.Dim, " · ")
+	tagClr := th.Accent
+	if t.status == ToolError {
+		tagClr = th.Dim
+	}
+
+	parts := []string{
+		dot + th.Style().Fg(th.Text).Bold().Render("ToolScript"),
+		th.Fg(tagClr, "js sandbox"),
+	}
+
+	switch t.status {
+	case ToolRunning:
+		if !t.startedAt.IsZero() && !t.dockedModal {
+			if el := formatElapsedTime(t.startedAt); el != "" {
+				parts = append(parts, th.Fg(th.Dim, el))
+			}
+		}
+		if t.progress != nil && t.progress.Counter != "" {
+			parts = append(parts, th.Fg(th.Dim, t.progress.Counter))
+		}
+	case ToolAwaitingApproval:
+		parts = append(parts, th.Fg(th.Warning, "waiting for approval"))
+	case ToolError:
+		parts = append(parts, th.Fg(th.Error, "failed"))
+		if rr != nil {
+			if len(rr.Calls) > 0 {
+				parts = append(parts, th.Fg(th.Dim, formatCallCount(len(rr.Calls))))
+			}
+			if el := formatScriptDuration(rr.Elapsed); el != "" {
+				parts = append(parts, th.Fg(th.Dim, el))
+			}
+		}
+	default:
+		if rr != nil {
+			parts = append(parts, th.Fg(th.Dim, formatCallCount(len(rr.Calls))))
+			if el := formatScriptDuration(rr.Elapsed); el != "" {
+				parts = append(parts, th.Fg(th.Dim, el))
+			}
+		} else if trimmed := strings.TrimSpace(rawContent); trimmed != "" {
+			parts = append(parts, th.Fg(th.Dim, formatLineCount(trimmed)))
+		} else {
+			parts = append(parts, th.Fg(th.Dim, "done"))
+		}
+	}
+
+	header := strings.Join(parts, sep)
+	if showExpandHint {
+		const hintText = "ctrl+e for script"
+		if ansi.Width(header)+3+ansi.Width(hintText) <= maxW {
+			header += sep + th.Style().Fg(th.Dim).Italic().Render(hintText)
+		}
+	}
+	return ansi.Truncate(header, maxW, "…")
+}
+
+func renderToolScriptCodeBlock(th *theme.Theme, code string, bg theme.Color, leftMargin, rightMargin, cols int) []string {
 	blockW := max(1, cols-leftMargin-rightMargin)
 	innerPad := 1
 	if blockW < 4 {
 		innerPad = 0
 	}
 	cmdRoom := max(1, blockW-2*innerPad)
-	effectiveOutW := max(1, cols-rightMargin)
-	const outIndentW = 4 // "  │ " / "  └ "
-	outRoom := max(1, effectiveOutW-outIndentW)
 
 	highlighted := HighlightCodeBlock("js", code, th)
-	bgPrefix := bgEscapePrefix(th, cmdBg)
-	var allCodeLines []string
+	bgPrefix := bgEscapePrefix(th, bg)
+	var codeLines []string
 	for _, hl := range highlighted {
 		if ansi.Strip(hl) == "" {
-			allCodeLines = append(allCodeLines, "")
+			codeLines = append(codeLines, "")
 			continue
 		}
-		for _, wline := range ansi.Wrap(hl, cmdRoom) {
-			allCodeLines = append(allCodeLines, wline)
-		}
+		codeLines = append(codeLines, ansi.Wrap(hl, cmdRoom)...)
 	}
-	if len(allCodeLines) == 0 {
-		allCodeLines = []string{""}
+	if len(codeLines) == 0 {
+		codeLines = []string{""}
 	}
-
-	visibleCode := allCodeLines
-	omittedCodeLabel := ""
-	if !t.expanded && len(allCodeLines) > maxCollapsedScriptLines {
-		visibleCode = allCodeLines[:maxCollapsedScriptLines]
-		omitted := len(allCodeLines) - maxCollapsedScriptLines
-		if omitted == 1 {
-			omittedCodeLabel = "… +1 line"
-		} else {
-			omittedCodeLabel = fmt.Sprintf("… +%d lines", omitted)
-		}
-	}
-
-	badgeText, badgeClr := t.toolScriptBadge(th, rr, rawContent)
 
 	type blockRow struct {
 		text  string
 		width int
 	}
-	var blockRows []blockRow
-
-	// Row 0: concise language/tool header + inline status/summary badge.
-	headerLeft := "// ToolScript · js"
-	headerStyled := th.Style().Fg(th.Dim).Bg(cmdBg).Italic().Render(headerLeft)
-	headerW := ansi.Width(headerLeft)
-	badgePlaced := false
-	inlineSep := th.Style().Fg(th.Dim).Bg(cmdBg).Render(" · ")
-	const inlineSepW = 3
-	if badgeText != "" {
-		avail := cmdRoom - headerW - inlineSepW
-		if avail >= 6 {
-			bText := ansi.Truncate(badgeText, avail, "…")
-			headerStyled += inlineSep + th.Style().Fg(badgeClr).Bg(cmdBg).Render(bText)
-			headerW += inlineSepW + ansi.Width(bText)
-			badgePlaced = true
-		}
+	lineCount := strings.Count(code, "\n") + 1
+	headerText := fmt.Sprintf("// js · %d lines", lineCount)
+	if lineCount == 1 {
+		headerText = "// js · 1 line"
 	}
-	blockRows = append(blockRows, blockRow{text: headerStyled, width: headerW})
-
-	// Syntax-highlighted JS lines inside the SurfaceBg block.
-	for _, cl := range visibleCode {
+	headerText = ansi.Truncate(headerText, cmdRoom, "…")
+	blockRows := make([]blockRow, 0, 1+len(codeLines))
+	blockRows = append(blockRows, blockRow{
+		text:  th.Style().Fg(th.Dim).Bg(bg).Italic().Render(headerText),
+		width: ansi.Width(headerText),
+	})
+	for _, cl := range codeLines {
 		plainW := ansi.Width(cl)
 		if plainW > cmdRoom {
 			cl = ansi.Truncate(cl, cmdRoom, "…")
@@ -156,129 +256,156 @@ func (t *ToolCall) renderToolScriptCard(th *theme.Theme, cols int) []string {
 		})
 	}
 
-	outRows, omittedOutLabel := t.toolScriptOutputRows(rawContent, outRoom)
-	allowExpandHint := !t.dockedModal && t.status != ToolAwaitingApproval
-	t.foldable = t.expanded || len(allCodeLines) > maxCollapsedScriptLines || omittedOutLabel != ""
-
-	if omittedCodeLabel != "" {
-		if omittedOutLabel == "" {
-			omittedCodeLabel = appendExpandHint(omittedCodeLabel, cmdRoom, allowExpandHint)
-		}
-		styled := th.Style().Fg(th.Dim).Bg(cmdBg).Italic().Render(omittedCodeLabel)
-		blockRows = append(blockRows, blockRow{text: styled, width: ansi.Width(omittedCodeLabel)})
-	}
-	if !badgePlaced && badgeText != "" {
-		bText := ansi.Truncate(badgeText, cmdRoom, "…")
-		blockRows = append(blockRows, blockRow{
-			text:  th.Style().Fg(badgeClr).Bg(cmdBg).Render(bText),
-			width: ansi.Width(bText),
-		})
-	}
-
-	var rows []string
-	dotPrefix := ""
-	contPrefix := strings.Repeat(" ", leftMargin)
-	if leftMargin > 0 {
-		var rawDot string
-		if t.status == ToolRunning {
-			rawDot = LiveDot(th, t.frame) + " "
-		} else {
-			rawDot = th.Fg(dotClr, "● ")
-		}
-		dotPrefix = ansi.Truncate(rawDot, leftMargin, "")
-	}
-	bgSpace := th.Style().Bg(cmdBg)
-	padLeftStr := ""
+	indent := strings.Repeat(" ", leftMargin)
+	bgSpace := th.Style().Bg(bg)
+	padLeft := ""
 	if innerPad > 0 {
-		padLeftStr = bgSpace.Render(strings.Repeat(" ", innerPad))
+		padLeft = bgSpace.Render(strings.Repeat(" ", innerPad))
 	}
-	t.headerRows = max(1, len(blockRows))
-	for i, br := range blockRows {
-		prefix := contPrefix
-		if i == 0 {
-			prefix = dotPrefix
-		}
-		content := br.text
-		contentW := br.width
-		if contentW > cmdRoom {
-			content = ansi.Truncate(content, cmdRoom, "")
-			contentW = ansi.Width(content)
-		}
-		trailPad := max(0, blockW-innerPad-contentW)
-		row := prefix + padLeftStr + content
+	rows := make([]string, 0, len(blockRows))
+	for _, br := range blockRows {
+		trailPad := max(0, blockW-innerPad-br.width)
+		row := indent + padLeft + br.text
 		if trailPad > 0 {
 			row += bgSpace.Render(strings.Repeat(" ", trailPad))
 		}
 		rows = append(rows, ansi.Truncate(row, cols, ""))
 	}
+	return rows
+}
 
-	var renderedOut []string
-	if omittedOutLabel != "" {
-		omittedOutLabel = appendExpandHint(omittedOutLabel, outRoom, allowExpandHint)
-		renderedOut = append(renderedOut, th.Style().Fg(th.Dim).Italic().Render(omittedOutLabel))
+func renderToolScriptCallsSummary(th *theme.Theme, calls []toolscript.CallSummary, outRoom int) string {
+	type callGroupKey struct {
+		label  string
+		failed bool
 	}
-	outClr := th.Muted
-	if t.status == ToolError {
-		outClr = th.Error
+	type callGroup struct {
+		callGroupKey
+		count int
 	}
-	for _, ol := range outRows {
-		renderedOut = append(renderedOut, th.Fg(outClr, ol))
-	}
-
-	closed := t.status == ToolDone || t.status == ToolError
-	for i, item := range renderedOut {
-		marker := "│ "
-		if closed && i == len(renderedOut)-1 {
-			marker = "└ "
+	index := make(map[callGroupKey]int, len(calls))
+	var groups []callGroup
+	for _, c := range calls {
+		key := callGroupKey{
+			label:  ToolDisplayName(c.Name),
+			failed: c.Error != "",
 		}
-		line := contPrefix + th.Fg(railClr, marker) + item
-		rows = append(rows, ansi.Truncate(line, effectiveOutW, ""))
+		if idx, ok := index[key]; ok {
+			groups[idx].count++
+		} else {
+			index[key] = len(groups)
+			groups = append(groups, callGroup{callGroupKey: key, count: 1})
+		}
+	}
+
+	sep := th.Fg(th.Dim, " · ")
+	const sepW = 3
+	var rendered []string
+	usedW := 0
+	for i, g := range groups {
+		var seg string
+		if g.failed {
+			seg = th.Fg(th.Error, "✗ ") + th.Fg(th.Error, g.label)
+		} else {
+			seg = th.Fg(th.Success, "✓ ") + th.Fg(th.Muted, g.label)
+		}
+		if g.count > 1 {
+			seg += th.Fg(th.Dim, fmt.Sprintf(" ×%d", g.count))
+		}
+		segW := ansi.Width(seg)
+		addW := segW
+		if len(rendered) > 0 {
+			addW += sepW
+		}
+		remaining := len(groups) - i - 1
+		reserveW := 0
+		if remaining > 0 {
+			reserveW = sepW + ansi.Width(fmt.Sprintf("+%d more", remaining))
+		}
+		if len(rendered) > 0 && usedW+addW+reserveW > outRoom {
+			more := fmt.Sprintf("+%d more", len(groups)-i)
+			rendered = append(rendered, th.Fg(th.Dim, more))
+			break
+		}
+		rendered = append(rendered, seg)
+		usedW += addW
+	}
+	return ansi.Truncate(strings.Join(rendered, sep), outRoom, "…")
+}
+
+func renderToolScriptCallsExpanded(th *theme.Theme, calls []toolscript.CallSummary, outRoom int) []string {
+	sep := th.Fg(th.Dim, " · ")
+	rows := make([]string, 0, len(calls))
+	for _, c := range calls {
+		label := ToolDisplayName(c.Name)
+		var line string
+		if c.Error != "" {
+			line = th.Fg(th.Error, "✗ ") + th.Fg(th.Error, label)
+		} else {
+			line = th.Fg(th.Success, "✓ ") + th.Fg(th.Text, label)
+		}
+		if c.DurationMs > 0 {
+			line += sep + th.Fg(th.Dim, formatScriptDuration(time.Duration(c.DurationMs)*time.Millisecond))
+		}
+		if c.Error != "" {
+			errLine, _, _ := strings.Cut(strings.TrimSpace(normalizeNewlines(c.Error)), "\n")
+			if errLine = visibleLine(errLine); errLine != "" {
+				line += sep + th.Fg(th.Error, errLine)
+			}
+		}
+		rows = append(rows, ansi.Truncate(line, outRoom, "…"))
 	}
 	return rows
 }
 
-func (t *ToolCall) toolScriptBadge(th *theme.Theme, rr *toolscript.RunResult, rawContent string) (string, theme.Color) {
-	switch t.status {
-	case ToolRunning:
-		var parts []string
-		if !t.startedAt.IsZero() && !t.dockedModal {
-			if el := formatElapsedTime(t.startedAt); el != "" {
-				parts = append(parts, el)
+func renderToolScriptLiveLines(th *theme.Theme, progress *ToolProgress, outRoom int) []string {
+	var rows []string
+	if progress != nil && strings.TrimSpace(progress.Tail) != "" {
+		for line := range strings.SplitSeq(normalizeNewlines(progress.Tail), "\n") {
+			clean := visibleLine(line)
+			if clean == "" {
+				continue
 			}
+			var styled string
+			switch {
+			case strings.HasPrefix(clean, "✓ "):
+				styled = th.Fg(th.Success, "✓ ") + th.Fg(th.Muted, strings.TrimPrefix(clean, "✓ "))
+			case strings.HasPrefix(clean, "✗ "):
+				styled = th.Fg(th.Error, "✗ ") + th.Fg(th.Error, strings.TrimPrefix(clean, "✗ "))
+			case strings.HasPrefix(clean, "◐ "):
+				styled = th.Fg(th.Accent, "◐ ") + th.Fg(th.Text, strings.TrimPrefix(clean, "◐ "))
+			default:
+				styled = th.Fg(th.Muted, clean)
+			}
+			rows = append(rows, ansi.Truncate(styled, outRoom, "…"))
 		}
-		if t.progress != nil && t.progress.Counter != "" {
-			parts = append(parts, t.progress.Counter)
-		}
-		return strings.Join(parts, " · "), th.Dim
-	case ToolAwaitingApproval:
-		return "waiting for approval", th.Warning
-	case ToolError:
-		if rr != nil && len(rr.Calls) > 0 {
-			return "failed · " + formatToolScriptSummary(rr), th.Error
-		}
-		return "failed", th.Error
-	default:
-		if rr != nil {
-			return formatToolScriptSummary(rr), th.Dim
-		}
-		if trimmed := strings.TrimSpace(rawContent); trimmed != "" {
-			return formatLineCount(trimmed), th.Dim
-		}
-		return "done", th.Dim
 	}
+	if len(rows) == 0 {
+		rows = append(rows, ansi.Truncate(th.Style().Fg(th.Dim).Italic().Render("running in sandbox…"), outRoom, "…"))
+	}
+	return rows
+}
+
+func formatCallCount(n int) string {
+	if n == 1 {
+		return "1 call"
+	}
+	return fmt.Sprintf("%d calls", n)
+}
+
+func formatScriptDuration(d time.Duration) string {
+	if d >= time.Second {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	if d > 0 {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	return ""
 }
 
 func (t *ToolCall) toolScriptOutputRows(rawContent string, outRoom int) (rows []string, omittedLabel string) {
-	if t.status == ToolRunning {
-		if t.progress != nil && strings.TrimSpace(t.progress.Tail) != "" {
-			for line := range strings.SplitSeq(normalizeNewlines(t.progress.Tail), "\n") {
-				clean := visibleLine(line)
-				if clean != "" {
-					rows = append(rows, ansi.Truncate(clean, outRoom, "…"))
-				}
-			}
-		}
-		return rows, ""
+	if t.status == ToolRunning || t.status == ToolAwaitingApproval {
+		return nil, ""
 	}
 	if t.status == ToolError {
 		if !t.expanded {
@@ -289,7 +416,10 @@ func (t *ToolCall) toolScriptOutputRows(rawContent string, outRoom int) (rows []
 			return nil, ""
 		}
 		for _, line := range normalizeDisplayLines(rawContent) {
-			rows = append(rows, ansi.Truncate(visibleLine(line), outRoom, "…"))
+			clean := visibleLine(line)
+			for _, w := range ansi.Wrap(clean, outRoom) {
+				rows = append(rows, w)
+			}
 		}
 		return rows, ""
 	}
@@ -301,9 +431,7 @@ func (t *ToolCall) toolScriptOutputRows(rawContent string, outRoom int) (rows []
 	for _, line := range normalizeDisplayLines(trimmed) {
 		clean := visibleLine(line)
 		if t.expanded {
-			for _, w := range ansi.Wrap(clean, outRoom) {
-				all = append(all, w)
-			}
+			all = append(all, ansi.Wrap(clean, outRoom)...)
 		} else {
 			all = append(all, ansi.Truncate(clean, outRoom, "…"))
 		}

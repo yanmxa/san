@@ -321,26 +321,79 @@ func TestToolScriptHeaderAndSummaryRendering(t *testing.T) {
 			{Name: "mcp__github__list_prs", DurationMs: 120},
 			{Name: "mcp__github__get_checks", DurationMs: 200},
 			{Name: "mcp__github__get_checks", DurationMs: 180},
+			{Name: tool.ToolWrite, DurationMs: 1, Error: "blocked: deny rule"},
 		},
 		Elapsed: 1200 * time.Millisecond,
 	})
-	rawCollapsed := strings.Join(tc.Render(ctx, 100), "\n")
-	plain := ansi.Strip(rawCollapsed)
-	if !strings.Contains(rawCollapsed, "\x1b[") {
-		t.Fatalf("expected syntax highlighting ANSI escapes in ToolScript card:\n%q", rawCollapsed)
-	}
-	for _, want := range []string{"// ToolScript · js", "3 calls", "github · list_prs", "github · get_checks ×2", "1.2s", "const files", "… +1 line", `{"counts":[10,20]}`} {
+
+	// Collapsed view foregrounds sandboxed tool orchestration, not raw JS code.
+	collapsedRows := tc.Render(ctx, 100)
+	plain := ansi.Strip(strings.Join(collapsedRows, "\n"))
+	for _, want := range []string{
+		"ToolScript · js sandbox · 4 calls · 1.2s",
+		"ctrl+e for script",
+		"✓ github · list_prs",
+		"✓ github · get_checks ×2",
+		"✗ Write",
+		`{"counts":[10,20]}`,
+	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("ToolScript collapsed card missing %q:\n%s", want, plain)
 		}
 	}
-	if strings.Contains(plain, "return { counts };") {
-		t.Fatalf("collapsed 3-line preview should fold 4th script line:\n%s", plain)
+	for _, hidden := range []string{"const files", "return { counts };"} {
+		if strings.Contains(plain, hidden) {
+			t.Fatalf("collapsed ToolScript card should hide raw JS %q:\n%s", hidden, plain)
+		}
 	}
 
+	// Expanded view reveals the syntax-highlighted JS sandbox inspector + per-call breakdown.
 	tc.SetExpanded(true)
-	expanded := ansi.Strip(strings.Join(tc.Render(ctx, 100), "\n"))
-	if !strings.Contains(expanded, "return { counts };") {
-		t.Fatalf("expanded ToolScript card should show full script:\n%s", expanded)
+	rawExpanded := strings.Join(tc.Render(ctx, 100), "\n")
+	expanded := ansi.Strip(rawExpanded)
+	if !strings.Contains(rawExpanded, "\x1b[") {
+		t.Fatalf("expected syntax highlighting ANSI escapes in expanded ToolScript card:\n%q", rawExpanded)
+	}
+	for _, want := range []string{
+		"// js · 4 lines",
+		"const files",
+		"return { counts };",
+		"✓ github · list_prs · 120ms",
+		"✓ github · get_checks · 200ms",
+		"✗ Write · 1ms · blocked: deny rule",
+		`{"counts":[10,20]}`,
+	} {
+		if !strings.Contains(expanded, want) {
+			t.Fatalf("expanded ToolScript card missing %q:\n%s", want, expanded)
+		}
+	}
+
+	// Running view shows live sandbox child call progress without JS code clutter.
+	runningTC := NewToolCall("ts-run", tool.ToolToolScript, fmt.Sprintf(`{"code":%q}`, code), 4, 4)
+	runningTC.SetProgress(ToolProgress{
+		Counter: "2 calls",
+		Tail:    "✓ github · list_prs\n◐ github · get_checks",
+	})
+	runningPlain := ansi.Strip(strings.Join(runningTC.Render(ctx, 100), "\n"))
+	for _, want := range []string{"ToolScript · js sandbox", "2 calls", "✓ github · list_prs", "◐ github · get_checks"} {
+		if !strings.Contains(runningPlain, want) {
+			t.Fatalf("running ToolScript card missing %q:\n%s", want, runningPlain)
+		}
+	}
+	if strings.Contains(runningPlain, "const files") {
+		t.Fatalf("running collapsed ToolScript card should hide raw JS:\n%s", runningPlain)
+	}
+
+	// Error view keeps orchestration summary + concise failure reason.
+	errTC := NewToolCall("ts-err", tool.ToolToolScript, fmt.Sprintf(`{"code":%q}`, code), 4, 4)
+	errTC.SetResult("Error: toolscript: blocked: deny rule", true, &toolscript.RunResult{
+		Calls:   []toolscript.CallSummary{{Name: tool.ToolWrite, DurationMs: 1, Error: "blocked: deny rule"}},
+		Elapsed: 18 * time.Millisecond,
+	})
+	errPlain := ansi.Strip(strings.Join(errTC.Render(ctx, 100), "\n"))
+	for _, want := range []string{"ToolScript · js sandbox · failed · 1 call · 18ms", "✗ Write", "toolscript: blocked: deny rule"} {
+		if !strings.Contains(errPlain, want) {
+			t.Fatalf("error ToolScript card missing %q:\n%s", want, errPlain)
+		}
 	}
 }
