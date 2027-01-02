@@ -133,8 +133,11 @@ func TestOSDuplexAudioCommandSelection(t *testing.T) {
 		for _, a := range outArgs {
 			joined += a + " "
 		}
-		if !containsAll(joined, "-ac 1", "-fflags nobuffer", "-flags low_delay", "-f s16le", "pipe:0") {
+		if !containsAll(joined, "-fflags nobuffer", "-flags low_delay", "-f s16le", "pipe:0") {
 			t.Fatalf("unexpected ffplay args: %v", outArgs)
+		}
+		if containsAll(joined, "-ac") {
+			t.Fatalf("ffplay args must not pass removed -ac flag: %v", outArgs)
 		}
 	})
 
@@ -220,6 +223,21 @@ func TestOSPCMInputAndOutputStreams(t *testing.T) {
 	}
 	if err := out.WritePCM(pcm); err == nil {
 		t.Fatal("expected error writing to closed output stream")
+	}
+
+	// Crashing playback backend surfaces stderr instead of silently respawning forever.
+	badOut := newOSPCMOutputStream(context.Background(), "/bin/sh", []string{"-c", "echo 'bad option' >&2; exit 1"}, PCMOutputSampleRate)
+	defer func() { _ = badOut.Close() }()
+	var gotErr error
+	for range 20 {
+		if err := badOut.WritePCM(pcm); err != nil {
+			gotErr = err
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if gotErr == nil || !containsAll(gotErr.Error(), "bad option") {
+		t.Fatalf("expected stderr error from crashing player, got %v", gotErr)
 	}
 }
 
