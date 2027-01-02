@@ -73,6 +73,20 @@ type autoVoiceState struct {
 	realtimeGen        uint64
 	realtimeOpening    bool
 	realtimeOpenCancel context.CancelFunc
+	realtimeModelLabel string
+	realtimeLastErr    string
+	realtimeUserMsg    *chat.UserMessage
+	realtimeUserText   string
+	realtimeUserBuf    strings.Builder
+	realtimeAssistMsg  *chat.AssistantMessage
+	realtimeAssistText string
+	realtimeAssistBuf  strings.Builder
+	realtimeTickerStop chan struct{}
+	realtimeLevel      float64
+	realtimeOutLevel   float64
+	realtimeTick       uint64
+	realtimeHasLevel   bool
+	realtimeSpeaking   bool
 	echoMode           voice.EchoGuardMode
 	speechActive       bool
 	brieferFactory     func(llm.ResolvedModel) auto.Briefer
@@ -479,6 +493,7 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 	for _, d := range h.autoVoice.cachedDevices {
 		opts = append(opts, overlay.VoiceDeviceOption{ID: d.ID, Label: d.Label})
 	}
+	liveReady, liveBackend, liveIssue := h.realtimeVoiceAvailability()
 	return overlay.VoiceState{
 		Enabled:          h.voiceModeEnabled(),
 		Speak:            h.voiceSpeakEnabled(),
@@ -489,6 +504,12 @@ func (h *Host) buildVoicePanelState(status string, statusErr bool) overlay.Voice
 		RecorderAvail:    recAvail,
 		SpeakerAvail:     spAvail,
 		SpeakerBackend:   spBackend,
+		LiveActive:       h.autoVoice.realtimeBridge != nil,
+		LiveOpening:      h.autoVoice.realtimeOpening,
+		LiveReady:        liveReady,
+		LiveBackend:      liveBackend,
+		LiveHeadphones:   h.autoVoice.echoMode == voice.EchoGuardHeadphones,
+		LiveIssue:        liveIssue,
 		InputDevice:      devID,
 		InputDeviceLabel: h.voiceInputDeviceLabel(devID),
 		InputDeviceEnv:   h.voiceInputDeviceEnv(),
@@ -525,6 +546,20 @@ func (h *Host) voicePanelCallbacks(panelRef **overlay.VoicePanel) overlay.VoiceP
 			msg, isErr := h.applyVoiceSpeak(enable, false)
 			flash(msg, isErr)
 			return h.buildVoicePanelState(msg, isErr)
+		},
+		OnToggleLive: func(enable bool) overlay.VoiceState {
+			msg, isErr := h.applyRealtimeVoiceToggle(enable)
+			flash(msg, isErr)
+			return h.buildVoicePanelState(msg, isErr)
+		},
+		OnToggleLiveHeadphones: func(headphones bool) overlay.VoiceState {
+			mode := voice.EchoGuardDucking
+			if headphones {
+				mode = voice.EchoGuardHeadphones
+			}
+			msg := h.applyRealtimeEchoMode(mode, false)
+			flash(msg, false)
+			return h.buildVoicePanelState(msg, false)
 		},
 		OnLoadDevices: func() overlay.VoiceState {
 			var p *overlay.VoicePanel
@@ -623,6 +658,9 @@ func (h *Host) voiceSuggestionDescription(name, fallback string) string {
 	speak := h.voiceSpeakEnabled()
 	switch name {
 	case "/voice":
+		if h.realtimeVoiceActive() {
+			return "Voice mode [live · " + h.realtimeVoiceEchoLabel() + "] · configure or /voice live off"
+		}
 		if !enabled {
 			return "Voice mode [off] · configure or /voice on"
 		}
@@ -663,6 +701,31 @@ func (h *Host) voiceSuggestionDescription(name, fallback string) string {
 			return "Keep voice replies quiet text (active)"
 		}
 		return "Keep voice replies quiet text"
+	case "/voice live":
+		if h.realtimeVoiceActive() {
+			return "Full-duplex live voice (currently active · " + h.realtimeVoiceEchoLabel() + ")"
+		}
+		return "Full-duplex live voice (Gemini Live · on|off|ducking|headphones)"
+	case "/voice live on":
+		if h.realtimeVoiceActive() {
+			return "Start full-duplex Gemini Live voice (active)"
+		}
+		return "Start full-duplex Gemini Live voice session"
+	case "/voice live off":
+		if !h.realtimeVoiceActive() {
+			return "Stop live voice session (off)"
+		}
+		return "Stop live voice session"
+	case "/voice live ducking":
+		if h.autoVoice.echoMode == voice.EchoGuardDucking {
+			return "Mute mic while speaking for speakers (active)"
+		}
+		return "Mute mic while speaking for speakers"
+	case "/voice live headphones":
+		if h.autoVoice.echoMode == voice.EchoGuardHeadphones {
+			return "Full-duplex barge-in for headphones (active)"
+		}
+		return "Full-duplex barge-in for headphones"
 	default:
 		return fallback
 	}
@@ -843,6 +906,9 @@ func isPlainSpaceKey(e term.KeyEvent) bool {
 }
 
 func (h *Host) handleVoiceKey(e term.KeyEvent) bool {
+	if h.realtimeVoiceActive() {
+		return false
+	}
 	key := strings.ToLower(e.String())
 	if key == "ctrl+y" {
 		if h.autoVoice.phase == voiceIdle && !h.voiceAvailable() {
@@ -1112,6 +1178,24 @@ func (h *Host) stopVoiceTicker() {
 func (h *Host) syncVoiceComposer() bool {
 	if h.view == nil || h.view.Composer == nil {
 		return false
+	}
+	if h.autoVoice.realtimeOpening {
+		changed := h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
+		h.view.Composer.SetVoiceReadyPrompts("Connecting to Gemini Live…", "", "")
+		return changed
+	}
+	if h.autoVoice.realtimeBridge != nil {
+		changed := h.view.Composer.SetVoiceIndicator(chat.VoiceIndicator{})
+		if h.autoVoice.realtimeBridge.Speaking() {
+			if h.autoVoice.echoMode == voice.EchoGuardHeadphones {
+				h.view.Composer.SetVoiceReadyPrompts("Speak or press any key to interrupt…", "", "")
+			} else {
+				h.view.Composer.SetVoiceReadyPrompts("Press any key to interrupt…", "", "")
+			}
+		} else {
+			h.view.Composer.SetVoiceReadyPrompts("Speak anytime, or type a message…", "", "")
+		}
+		return changed
 	}
 	switch h.autoVoice.phase {
 	case voiceRecording:

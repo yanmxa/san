@@ -24,6 +24,12 @@ type VoiceState struct {
 	RecorderAvail    bool
 	SpeakerAvail     bool
 	SpeakerBackend   string
+	LiveActive       bool
+	LiveOpening      bool
+	LiveReady        bool
+	LiveBackend      string
+	LiveHeadphones   bool
+	LiveIssue        string
 	InputDevice      string
 	InputDeviceLabel string
 	InputDeviceEnv   string
@@ -37,12 +43,14 @@ type VoiceState struct {
 }
 
 type VoicePanelCallbacks struct {
-	OnToggleVoice  func(enable bool) VoiceState
-	OnToggleSpeak  func(enable bool) VoiceState
-	OnLoadDevices  func() VoiceState
-	OnSelectDevice func(deviceID string) VoiceState
-	OnOpenModels   func()
-	OnClose        func()
+	OnToggleVoice          func(enable bool) VoiceState
+	OnToggleSpeak          func(enable bool) VoiceState
+	OnToggleLive           func(enable bool) VoiceState
+	OnToggleLiveHeadphones func(headphones bool) VoiceState
+	OnLoadDevices          func() VoiceState
+	OnSelectDevice         func(deviceID string) VoiceState
+	OnOpenModels           func()
+	OnClose                func()
 }
 
 type VoicePanel struct {
@@ -60,7 +68,7 @@ type VoicePanel struct {
 	rowY            map[int]int
 }
 
-const voiceToggleCount = 2
+const voiceToggleCount = 4
 
 func NewVoicePanel(state VoiceState, cb VoicePanelCallbacks) *VoicePanel {
 	return &VoicePanel{
@@ -277,6 +285,14 @@ func (p *VoicePanel) activateSelected() {
 		if p.cb.OnToggleSpeak != nil {
 			p.applyUpdatedState(p.cb.OnToggleSpeak(!p.state.Speak))
 		}
+	case 2:
+		if p.cb.OnToggleLive != nil {
+			p.applyUpdatedState(p.cb.OnToggleLive(!(p.state.LiveActive || p.state.LiveOpening)))
+		}
+	case 3:
+		if p.cb.OnToggleLiveHeadphones != nil {
+			p.applyUpdatedState(p.cb.OnToggleLiveHeadphones(!p.state.LiveHeadphones))
+		}
 	default:
 		devIdx := p.selected - voiceToggleCount
 		opts := p.deviceOptions()
@@ -364,6 +380,31 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 			}
 		}
 
+		liveDesc := "Gemini Live"
+		switch {
+		case p.state.LiveOpening:
+			liveDesc = "Connecting…"
+		case p.state.LiveActive:
+			if p.state.LiveBackend != "" {
+				liveDesc = "Connected · " + p.state.LiveBackend
+			} else {
+				liveDesc = "Connected"
+			}
+		case !p.state.LiveReady:
+			if p.state.LiveIssue != "" {
+				liveDesc = p.state.LiveIssue
+			} else {
+				liveDesc = "Requires Gemini/Vertex credentials"
+			}
+		case p.state.LiveBackend != "":
+			liveDesc = "Gemini Live · " + p.state.LiveBackend
+		}
+
+		liveEchoDesc := "Speaker (ducking)"
+		if p.state.LiveHeadphones {
+			liveEchoDesc = "Headphones (full duplex)"
+		}
+
 		type toggleSpec struct {
 			label  string
 			status string
@@ -373,6 +414,8 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		toggles := []toggleSpec{
 			{label: "Voice input", status: voiceDesc, on: p.state.Enabled, warn: !p.state.Ready},
 			{label: "Voice output", status: speakDesc, on: p.state.Speak, warn: !p.state.SpeakerAvail},
+			{label: "Live voice", status: liveDesc, on: p.state.LiveActive || p.state.LiveOpening, warn: !p.state.LiveReady && !p.state.LiveActive && !p.state.LiveOpening},
+			{label: "Live echo", status: liveEchoDesc, on: p.state.LiveHeadphones},
 		}
 
 		footerW := max(1, innerW-2)
@@ -412,10 +455,11 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 
 		// Lock the card to a steady height so async device discovery and status
 		// feedback never shift the overlay or rows vertically.
-		// Fixed non-device rows: Input & Output header (1) + 2 toggles (2) + spacer (1) + Input Device header (1) = 5.
+		// Fixed non-device rows: Input & Output header (1) + 4 toggles (4) + spacer (1) + Input Device header (1) = 7.
 		const (
-			voiceFixedTotalRows = 13
+			voiceFixedTotalRows = 15
 			voiceReservedFooter = 2
+			voiceFixedHeaderRow = 7
 		)
 		footerNeed := len(footer)
 		if footerNeed > 0 {
@@ -424,8 +468,8 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		cardBudget := CardBodyHeight(ctx.Viewport.Height, false, false)
 		bodyBudget := max(1, cardBudget-footerNeed)
 		targetTotal := min(cardBudget, voiceFixedTotalRows)
-		reservedFooter := max(min(voiceReservedFooter, max(0, targetTotal-6)), footerNeed)
-		maxDevRows := min(6, max(0, targetTotal-reservedFooter-5))
+		reservedFooter := max(min(voiceReservedFooter, max(0, targetTotal-voiceFixedHeaderRow-1)), footerNeed)
+		maxDevRows := min(6, max(0, targetTotal-reservedFooter-voiceFixedHeaderRow))
 		p.devicesHidden = maxDevRows == 0
 		if p.devicesHidden && p.selected >= voiceToggleCount {
 			p.selected = voiceToggleCount - 1
@@ -454,7 +498,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		}
 		labelCol = min(labelCol, maxLabelCol)
 
-		body := make([]string, 0, 11)
+		body := make([]string, 0, 13)
 		body = append(body, ansi.Truncate("  "+th.Style().Fg(th.Muted).Bold().Render("Input & Output"), innerW, "…"))
 		for i, r := range toggles {
 			isSel := i == p.selected
@@ -563,7 +607,7 @@ func (p *VoicePanel) Render(ctx tui.RenderContext, width int) []string {
 		}
 
 		glyph := "○"
-		if p.state.Enabled && p.state.Ready {
+		if p.state.LiveActive || (p.state.Enabled && p.state.Ready) {
 			glyph = "◉"
 		}
 

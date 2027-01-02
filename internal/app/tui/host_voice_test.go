@@ -1713,9 +1713,9 @@ func TestHostRealtimeVoiceLifecycleAndBargeIn(t *testing.T) {
 		toolCh: make(chan string, 4),
 	}
 	var gotTools int
-	h.autoVoice.realtimeOpener = func(_ context.Context, _ string, tools []ai.Schema) (auto.RealtimeSession, error) {
+	h.autoVoice.realtimeOpener = func(_ context.Context, _ string, tools []ai.Schema) (auto.RealtimeSession, string, error) {
 		gotTools = len(tools)
-		return sess, nil
+		return sess, "Gemini Live", nil
 	}
 
 	h.handleVoiceCommand("live on")
@@ -1772,6 +1772,122 @@ func TestHostRealtimeVoiceLifecycleAndBargeIn(t *testing.T) {
 	h.handleVoiceCommand("stop")
 	if h.realtimeVoiceActive() {
 		t.Fatal("expected realtime stopped after /voice stop")
+	}
+}
+
+func TestHostRealtimeTranscriptsMeterAndPanel(t *testing.T) {
+	h := newFastTestHost(t, &stubFastBackend{})
+	h.engine = tui.New(tui.Options{})
+	out := &stubHostRealtimeOutput{writeCh: make(chan struct{}, 2)}
+	h.autoVoice.duplex = &stubDuplexAudio{
+		in:  &stubHostRealtimeInput{ch: make(chan []byte, 2)},
+		out: out,
+	}
+	sess := &stubHostRealtimeSession{
+		events: make(chan auto.RealtimeEvent, 16),
+		toolCh: make(chan string, 4),
+	}
+	h.autoVoice.realtimeOpener = func(_ context.Context, _ string, _ []ai.Schema) (auto.RealtimeSession, string, error) {
+		return sess, "Gemini Live", nil
+	}
+
+	// Open /voice panel and toggle Live voice (row 2) + Live echo (row 3).
+	h.openVoicePanel()
+	vp, ok := h.activeOverlayComp.(*overlay.VoicePanel)
+	if !ok || vp == nil {
+		t.Fatalf("expected VoicePanel overlay, got %T", h.activeOverlayComp)
+	}
+	vp.HandleKey(term.KeyEvent{Code: term.KeyDown}) // row 1 (Voice output)
+	vp.HandleKey(term.KeyEvent{Code: term.KeyDown}) // row 2 (Live voice)
+	vp.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !h.realtimeVoiceActive() {
+		t.Fatal("expected VoicePanel row 2 to start Live voice")
+	}
+	vp.HandleKey(term.KeyEvent{Code: term.KeyDown}) // row 3 (Live echo)
+	vp.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if h.autoVoice.echoMode != voice.EchoGuardHeadphones {
+		t.Fatalf("expected VoicePanel row 3 to switch to headphones, got %v", h.autoVoice.echoMode)
+	}
+	vp.HandleKey(term.KeyEvent{Code: term.KeyEscape})
+
+	// While Live is active, Tap-to-Talk hotkeys (Space / Ctrl+Y) must not hijack it.
+	if h.handleVoiceKey(term.KeyEvent{Code: term.KeyRune, Rune: ' '}) {
+		t.Fatal("expected Space ignored by Tap-to-Talk while Live voice is active")
+	}
+
+	// Poll live mic meter: composer stays a single clean editor line (no duplicate ● LIVE row),
+	// while status bar renders the single ● LIVE badge + animated waveform.
+	h.pollRealtimeMeter()
+	ctx := tui.RenderContext{Theme: chat.DarkTheme(), Viewport: term.Size{Width: 100, Height: 30}}
+	compLines := h.view.Composer.Render(ctx, 90)
+	compOut := ansi.Strip(strings.Join(compLines, "\n"))
+	if len(compLines) != 1 || strings.Contains(compOut, "● LIVE") || !strings.Contains(compOut, "Speak anytime") {
+		t.Fatalf("expected single clean composer line without duplicate LIVE row, got (%d lines):\n%s", len(compLines), compOut)
+	}
+	statusOut := ansi.Strip(strings.Join(h.view.StatusBar.Render(ctx, 100), "\n"))
+	if !strings.Contains(statusOut, "● LIVE") || !strings.Contains(statusOut, "headphones") {
+		t.Fatalf("expected ● LIVE with meter/headphones in status bar, got:\n%s", statusOut)
+	}
+	h.view.Composer.HandlePaste(term.PasteEvent{Text: "/voice live off"})
+	if got := h.view.Composer.Text(); got != "/voice live off" {
+		t.Fatalf("expected paste to work during Live voice, got %q", got)
+	}
+	h.view.Composer.SetText("")
+
+	// Incremental user & assistant transcripts stream into chat nodes, stay protected from trimming,
+	// and barge-in without an active assistant reply preserves the in-progress user utterance.
+	h.appendRealtimeUserTranscript("Check ")
+	if !h.isActiveDocumentNode(h.autoVoice.realtimeUserMsg) {
+		t.Fatal("expected active realtime user transcript protected from transcript trim")
+	}
+	if h.autoVoice.realtimeAssistMsg != nil {
+		t.Fatal("expected no assistant message yet")
+	}
+	h.appendRealtimeUserTranscript("the build")
+	h.appendRealtimeAssistantText("Checking ")
+	if !h.isActiveDocumentNode(h.autoVoice.realtimeAssistMsg) {
+		t.Fatal("expected active realtime assistant transcript protected from transcript trim")
+	}
+	h.appendRealtimeAssistantText("now.")
+	h.finishRealtimeTurn(false)
+
+	var transcriptLines []string
+	for _, n := range h.view.Document.Children() {
+		transcriptLines = append(transcriptLines, ansi.Strip(strings.Join(n.Render(ctx, 90), "\n")))
+	}
+	full := strings.Join(transcriptLines, "\n")
+	if !strings.Contains(full, "Check the build") || !strings.Contains(full, "Checking now.") || !strings.Contains(full, "Gemini Live") {
+		t.Fatalf("expected live transcripts and Gemini Live route badge in chat, got:\n%s", full)
+	}
+	if len(h.autoFast.exchanges) != 1 || h.autoFast.exchanges[0].Question != "Check the build" || h.autoFast.exchanges[0].Answer != "Checking now." {
+		t.Fatalf("expected live turn recorded in autoFast.exchanges, got %+v", h.autoFast.exchanges)
+	}
+
+	// Speaking state renders dynamic output waveform + speaking label in status bar and interrupt placeholder in composer.
+	out.mu.Lock()
+	out.active = true
+	out.mu.Unlock()
+	h.pollRealtimeMeter()
+	if h.realtimeVoiceModeLabel() != "speaking" {
+		t.Fatalf("expected speaking label, got %q", h.realtimeVoiceModeLabel())
+	}
+	if meter := h.realtimeVoiceMeter(); meter == "" || meter == "▁▁▁▁▁▁▁" {
+		t.Fatalf("expected dynamic speaking waveform while speaking, got %q", meter)
+	}
+	speakingStatus := ansi.Strip(strings.Join(h.view.StatusBar.Render(ctx, 100), "\n"))
+	if !strings.Contains(speakingStatus, "● LIVE") || !strings.Contains(speakingStatus, "speaking") {
+		t.Fatalf("expected ● LIVE speaking waveform in status bar, got:\n%s", speakingStatus)
+	}
+	speakingComp := ansi.Strip(strings.Join(h.view.Composer.Render(ctx, 90), "\n"))
+	if !strings.Contains(speakingComp, "interrupt") {
+		t.Fatalf("expected interrupt placeholder in composer while AI speaks, got:\n%s", speakingComp)
+	}
+
+	// Stopping live voice clears LIVE badge from status bar.
+	h.handleVoiceCommand("live off")
+	afterOffStatus := ansi.Strip(strings.Join(h.view.StatusBar.Render(ctx, 100), "\n"))
+	if strings.Contains(afterOffStatus, "● LIVE") {
+		t.Fatalf("expected ● LIVE cleared from status bar after stop, got:\n%s", afterOffStatus)
 	}
 }
 

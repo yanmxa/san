@@ -21,8 +21,8 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/fastschema/qjs v0.0.9 h1:mullBbzVJ674sfZ+HldfpzaHOSih8KUOvoyPtU34YI0=
 github.com/fastschema/qjs v0.0.9/go.mod h1:bbg36wxXnx8g0FdKIe5+nCubrQvHa7XEVWqUptjHt/A=
-github.com/genai-io/sdk-go v0.9.3-0.20270101232002-1d7b78a6d93f h1:SIraZhP5yLGkuXS/PZjoECPQhFeLGiTC5zSWP0EDRAQ=
-github.com/genai-io/sdk-go v0.9.3-0.20270101232002-1d7b78a6d93f/go.mod h1:8Cs0x/pWvBxNcD04pVvC9t/GRmSO/C7l2ySDU2FfwtA=
+github.com/genai-io/sdk-go v0.9.3-0.20270102153821-f3236d00d7ba h1:pEtIDtf9mOPeGsDGhA5cZhpJR/A+l0sQ6DxPo2fXLVA=
+github.com/genai-io/sdk-go v0.9.3-0.20270102153821-f3236d00d7ba/go.mod h1:8Cs0x/pWvBxNcD04pVvC9t/GRmSO/C7l2ySDU2FfwtA=
 github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e h1:99oy0e0uRtp76lro7Y7d8fFzhjHdM0347B9DR4Cuyws=
 github.com/genai-io/tui-go v0.6.3-0.20261223122941-be3b9259200e/go.mod h1:P7B0XPlEpRzbBbbQbwpN+z/pIX0mrpuDTas7Yq45t3k=
 github.com/go-quicktest/qt v1.102.0 h1:HSQxCeh5YZH3EL3W39ixjtyaEhcWSXQHtHnMBzSs474=

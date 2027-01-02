@@ -1188,8 +1188,8 @@ func (h *Host) resetSessionScopedState() {
 	h.activeRouteReason = ""
 	h.autoAnnounced = false
 	h.lastDisplayedModel = ""
-	h.autoFast.reset()
 	h.stopAllVoice()
+	h.autoFast.reset()
 	h.toolExposureMu.Lock()
 	h.mcpExposureLocked = ""
 	h.deferredLocked = nil
@@ -1335,6 +1335,7 @@ func (h *Host) refreshStatus() {
 	if voiceEnabled && !voiceAvail {
 		voiceUnavailable = h.voiceUnavailableReason()
 	}
+	liveSpeaking, liveMeter, liveMode := h.realtimeVoiceStatus()
 	h.view.StatusBar.Update(chat.Status{
 		OperationMode:       h.mode,
 		ModeHint:            h.modeHint,
@@ -1368,7 +1369,9 @@ func (h *Host) refreshStatus() {
 		VoiceUnavailable:    voiceUnavailable,
 		VoiceLive:           h.autoVoice.realtimeBridge != nil,
 		VoiceLiveOpening:    h.autoVoice.realtimeOpening,
-		VoiceLiveMode:       h.realtimeVoiceModeLabel(),
+		VoiceLiveSpeaking:   liveSpeaking,
+		VoiceLiveMeter:      liveMeter,
+		VoiceLiveMode:       liveMode,
 	})
 }
 

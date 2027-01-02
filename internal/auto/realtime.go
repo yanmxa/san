@@ -2,9 +2,11 @@ package auto
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,6 +145,7 @@ func BuildRealtimeSystemPrompt(snap Snapshot, switchInst string) string {
 	sb.WriteString("Speak concisely and naturally (1-3 short sentences, matching the user's language, plain speech only—no markdown, code blocks, or raw file paths).\n")
 	sb.WriteString("You have NO direct repository or shell access. Never fabricate file contents or command outputs.\n\n")
 	sb.WriteString("Collaboration rules with System 2 (the main coding agent):\n")
+	sb.WriteString("- CRITICAL: NEVER claim you delegated, queued, interrupted, or checked status unless you ACTUALLY emit the corresponding tool call first. Invoke the tool immediately without filler phrases, then confirm concisely after the tool result returns.\n")
 	sb.WriteString("- Answer general knowledge, quick concepts, and status questions directly in speech. Call get_live_snapshot first whenever you need fresh progress, error, or Desk details.\n")
 	sb.WriteString("- Call delegate_task for ANY coding, repo inspection, file edit, test/shell execution, debugging, or Desk action when System 2 is idle, then briefly confirm you handed it off.\n")
 	sb.WriteString("- While System 2 is busy: speak directly for status/side questions without disturbing it; call steer_task for constraints or follow-ups; call interrupt_task ONLY on explicit stop/abort/pivot requests.\n")
@@ -171,14 +174,16 @@ type RealtimeBridge struct {
 	cb          RealtimeCallbacks
 	idleTimeout time.Duration
 
-	sendMu    sync.Mutex
-	mu        sync.Mutex
-	runCtx    context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	closed    bool
-	lastTouch time.Time
-	speaking  atomic.Bool
+	sendMu      sync.Mutex
+	mu          sync.Mutex
+	runCtx      context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	closed      bool
+	lastTouch   time.Time
+	speaking    atomic.Bool
+	toolPending atomic.Bool
+	outputLevel atomic.Uint64
 }
 
 type RealtimeBridgeConfig struct {
@@ -234,6 +239,41 @@ func (b *RealtimeBridge) Speaking() bool {
 	return b.output != nil && b.output.Active()
 }
 
+// OutputLevel returns the normalized 0..1 amplitude of the active assistant
+// speech audio for live speaker waveform rendering, or 0 when silent.
+func (b *RealtimeBridge) OutputLevel() float64 {
+	if !b.Speaking() {
+		return 0
+	}
+	return math.Float64frombits(b.outputLevel.Load())
+}
+
+func pcm16NormalizedLevel(pcm []byte) float64 {
+	samples := len(pcm) / 2
+	if samples == 0 {
+		return 0
+	}
+	var sumSq float64
+	for i := 0; i+1 < len(pcm); i += 2 {
+		v := float64(int16(binary.LittleEndian.Uint16(pcm[i:i+2]))) / 32768.0
+		sumSq += v * v
+	}
+	rms := math.Sqrt(sumSq / float64(samples))
+	if rms <= 1e-6 {
+		return 0
+	}
+	db := 20 * math.Log10(rms)
+	const floorDB = -48.0
+	if db <= floorDB {
+		return 0
+	}
+	lvl := (db - floorDB) / (-floorDB)
+	if lvl > 1 {
+		return 1
+	}
+	return lvl
+}
+
 func (b *RealtimeBridge) run(ctx context.Context) {
 	defer close(b.done)
 	defer b.cleanup()
@@ -274,10 +314,14 @@ func (b *RealtimeBridge) uplinkLoop(ctx context.Context) {
 			b.cancel()
 			return
 		}
-		if len(frame) == 0 {
+		if len(frame) == 0 || b.toolPending.Load() {
 			continue
 		}
 		b.sendMu.Lock()
+		if b.toolPending.Load() {
+			b.sendMu.Unlock()
+			continue
+		}
 		err = b.session.SendAudio(ctx, frame)
 		b.sendMu.Unlock()
 		if err != nil {
@@ -334,6 +378,7 @@ func (b *RealtimeBridge) handleEvent(ctx context.Context, ev RealtimeEvent) {
 	case RealtimeEventUserSpeechStart, RealtimeEventInterrupted:
 		b.touch()
 		b.speaking.Store(false)
+		b.outputLevel.Store(0)
 		if b.output != nil {
 			_ = b.output.Flush()
 		}
@@ -354,8 +399,10 @@ func (b *RealtimeBridge) handleEvent(ctx context.Context, ev RealtimeEvent) {
 		b.touch()
 		if b.output != nil && len(ev.Audio) > 0 {
 			b.speaking.Store(true)
+			b.outputLevel.Store(math.Float64bits(pcm16NormalizedLevel(ev.Audio)))
 			if err := b.output.WritePCM(ev.Audio); err != nil {
 				b.speaking.Store(false)
+				b.outputLevel.Store(0)
 				b.reportError(err)
 			}
 		}
@@ -378,13 +425,33 @@ func (b *RealtimeBridge) handleEvent(ctx context.Context, ev RealtimeEvent) {
 	}
 }
 
-func (b *RealtimeBridge) handleToolCall(ctx context.Context, tc *RealtimeToolCall) {
-	instruction := ""
-	if tc.Args != nil {
-		if raw, ok := tc.Args["instruction"].(string); ok {
-			instruction = strings.TrimSpace(raw)
+func extractRealtimeInstruction(args map[string]any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	for _, key := range []string{"instruction", "request", "task", "prompt", "message", "query", "command"} {
+		if raw, ok := args[key].(string); ok {
+			if s := strings.TrimSpace(raw); s != "" {
+				return s
+			}
 		}
 	}
+	if len(args) == 1 {
+		for _, v := range args {
+			if raw, ok := v.(string); ok {
+				if s := strings.TrimSpace(raw); s != "" {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (b *RealtimeBridge) handleToolCall(ctx context.Context, tc *RealtimeToolCall) {
+	b.toolPending.Store(true)
+	defer b.toolPending.Store(false)
+	instruction := extractRealtimeInstruction(tc.Args)
 	var payload map[string]any
 	switch tc.Name {
 	case RealtimeToolGetLiveSnapshot:
@@ -461,6 +528,7 @@ func (b *RealtimeBridge) InjectSystemUpdate(ctx context.Context, summary string)
 func (b *RealtimeBridge) BargeIn(ctx context.Context) error {
 	b.touch()
 	b.speaking.Store(false)
+	b.outputLevel.Store(0)
 	if b.output != nil {
 		_ = b.output.Flush()
 	}
@@ -505,6 +573,7 @@ func (b *RealtimeBridge) cleanup() {
 	b.mu.Unlock()
 
 	b.speaking.Store(false)
+	b.outputLevel.Store(0)
 	if b.input != nil {
 		_ = b.input.Close()
 	}

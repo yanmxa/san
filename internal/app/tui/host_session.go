@@ -231,6 +231,7 @@ func (h *Host) resetConversation() {
 }
 
 func (h *Host) rebuildTranscriptFromSession() {
+	h.finishRealtimeTurn(false)
 	if h.deskViewingMemberPage() {
 		h.selectDeskPage(chat.DeskTargetDesk)
 	}

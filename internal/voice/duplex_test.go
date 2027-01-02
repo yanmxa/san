@@ -218,6 +218,21 @@ func TestOSPCMInputAndOutputStreams(t *testing.T) {
 	if err := out.WritePCM(pcm); err != nil {
 		t.Fatalf("WritePCM after Flush: %v", err)
 	}
+	// Writing after an idle gap past activeUntil + idleRestart cleanly spawns a fresh player generation.
+	out.mu.Lock()
+	out.idleRestart = 10 * time.Millisecond
+	genBeforeIdle := out.gen
+	out.activeUntil = time.Now().Add(-50 * time.Millisecond)
+	out.mu.Unlock()
+	if err := out.WritePCM(pcm); err != nil {
+		t.Fatalf("WritePCM after idle gap: %v", err)
+	}
+	out.mu.Lock()
+	genAfterIdle := out.gen
+	out.mu.Unlock()
+	if genAfterIdle <= genBeforeIdle {
+		t.Fatalf("expected fresh player generation after idle gap: before=%d after=%d", genBeforeIdle, genAfterIdle)
+	}
 	if err := out.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}

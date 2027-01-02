@@ -49,13 +49,15 @@ type Status struct {
 	DeskAutoWake bool
 
 	// Voice mode state rendered persistently on the left when enabled.
-	VoiceEnabled     bool
-	VoiceAvailable   bool
-	VoiceSpeak       bool
-	VoiceUnavailable string
-	VoiceLive        bool
-	VoiceLiveOpening bool
-	VoiceLiveMode    string
+	VoiceEnabled      bool
+	VoiceAvailable    bool
+	VoiceSpeak        bool
+	VoiceUnavailable  string
+	VoiceLive         bool
+	VoiceLiveOpening  bool
+	VoiceLiveSpeaking bool
+	VoiceLiveMeter    string
+	VoiceLiveMode     string
 }
 
 type colSpan struct {
@@ -426,6 +428,13 @@ func formatOperationMode(snap Status, th *theme.Theme) (label, hint string) {
 func formatVoiceStatus(snap Status, th *theme.Theme) string {
 	if snap.VoiceLive {
 		label := th.Fg(th.Error, "● ") + th.Fg(th.Focus, "LIVE")
+		if meter := sanitizeSingleLine(snap.VoiceLiveMeter); meter != "" {
+			if snap.VoiceLiveSpeaking {
+				label += " " + styleVoiceMeterColor(th, meter, th.Focus)
+			} else {
+				label += " " + styleVoiceMeter(th, meter)
+			}
+		}
 		if mode := sanitizeSingleLine(snap.VoiceLiveMode); mode != "" {
 			label += th.Fg(th.Dim, " · ") + th.Fg(th.Muted, mode)
 		}

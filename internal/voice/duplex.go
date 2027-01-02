@@ -27,6 +27,9 @@ const (
 	PCMFrameBytes = 1280
 
 	defaultEchoTailHoldoff = 250 * time.Millisecond
+	// defaultOutputIdleRestart restarts long-lived players like ffplay after an
+	// inter-turn silence gap so audio clock drift never silences Turn 2+.
+	defaultOutputIdleRestart = 800 * time.Millisecond
 )
 
 // EchoGuardMode controls how uplink microphone audio behaves while downlink
@@ -438,6 +441,7 @@ type osPCMOutputStream struct {
 	bin         string
 	args        []string
 	sampleRate  int
+	idleRestart time.Duration
 	gen         uint64
 	cmd         *exec.Cmd
 	cancel      context.CancelFunc
@@ -446,6 +450,13 @@ type osPCMOutputStream struct {
 	activeUntil time.Time
 	lastErr     error
 	closed      bool
+}
+
+func (o *osPCMOutputStream) idleRestartThreshold() time.Duration {
+	if o.idleRestart > 0 {
+		return o.idleRestart
+	}
+	return defaultOutputIdleRestart
 }
 
 func (o *osPCMOutputStream) ensureRunningLocked() (uint64, *os.File, error) {
@@ -545,6 +556,16 @@ func stopPCMPlayer(stdin *os.File, cancel context.CancelFunc, cmd *exec.Cmd, don
 func (o *osPCMOutputStream) WritePCM(pcm []byte) error {
 	if len(pcm) == 0 {
 		return nil
+	}
+	// If the previous turn already finished playing and the player sat idle,
+	// restart it fresh so ffplay's internal audio clock starts at 0 for the new turn.
+	o.mu.Lock()
+	if o.cmd != nil && !o.activeUntil.IsZero() && time.Now().After(o.activeUntil.Add(o.idleRestartThreshold())) {
+		s, c, p, d := o.detachLocked()
+		o.mu.Unlock()
+		stopPCMPlayer(s, c, p, d)
+	} else {
+		o.mu.Unlock()
 	}
 	for attempt := range 2 {
 		o.mu.Lock()

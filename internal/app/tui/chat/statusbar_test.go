@@ -297,12 +297,13 @@ func TestStatusBarVoiceIndicators(t *testing.T) {
 	}
 
 	sb.Update(Status{
-		VoiceLive:     true,
-		VoiceLiveMode: "headphones",
-		ModelName:     "gemini-2.5-flash",
+		VoiceLive:      true,
+		VoiceLiveMeter: "▁▂▄▆▄▂▁",
+		VoiceLiveMode:  "headphones",
+		ModelName:      "gemini-2.5-flash",
 	})
 	live := ansi.Strip(strings.Join(sb.Render(ctx, 100), "\n"))
-	if !strings.Contains(live, "● LIVE · headphones") {
-		t.Fatalf("expected active LIVE badge: %q", live)
+	if !strings.Contains(live, "● LIVE ▁▂▄▆▄▂▁ · headphones") {
+		t.Fatalf("expected active LIVE badge with waveform: %q", live)
 	}
 }

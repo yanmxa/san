@@ -20,6 +20,7 @@ type stubRealtimeSession struct {
 	closed      bool
 	events      chan RealtimeEvent
 	toolDoneCh  chan string
+	audioDoneCh chan struct{}
 }
 
 func newStubRealtimeSession() *stubRealtimeSession {
@@ -28,6 +29,7 @@ func newStubRealtimeSession() *stubRealtimeSession {
 		toolNames:   map[string]string{},
 		events:      make(chan RealtimeEvent, 16),
 		toolDoneCh:  make(chan string, 8),
+		audioDoneCh: make(chan struct{}, 8),
 	}
 }
 
@@ -35,6 +37,10 @@ func (s *stubRealtimeSession) SendAudio(_ context.Context, pcm []byte) error {
 	s.mu.Lock()
 	s.sentAudio = append(s.sentAudio, append([]byte(nil), pcm...))
 	s.mu.Unlock()
+	select {
+	case s.audioDoneCh <- struct{}{}:
+	default:
+	}
 	return nil
 }
 
@@ -231,13 +237,21 @@ func TestRealtimeBridgeDuplexToolsBargeInAndIdleTimeout(t *testing.T) {
 
 	// 1. Uplink audio reaches session.
 	in.ch <- []byte{1, 2, 3, 4}
+	select {
+	case <-sess.audioDoneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for uplink audio")
+	}
 
-	// 2. Downlink audio writes to speaker, then barge-in flushes speaker immediately.
-	sess.events <- RealtimeEvent{Type: RealtimeEventAssistantAudio, Audio: []byte{9, 8, 7, 6}}
+	// 2. Downlink audio writes to speaker and updates OutputLevel, then barge-in flushes speaker and zeroes OutputLevel.
+	sess.events <- RealtimeEvent{Type: RealtimeEventAssistantAudio, Audio: []byte{0x00, 0x40, 0x00, 0x40}}
 	select {
 	case <-out.writeCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for assistant audio write")
+	}
+	if lvl := bridge.OutputLevel(); lvl <= 0 {
+		t.Fatalf("expected non-zero OutputLevel while speaking, got %v", lvl)
 	}
 	sess.events <- RealtimeEvent{Type: RealtimeEventInterrupted}
 	select {
@@ -245,16 +259,20 @@ func TestRealtimeBridgeDuplexToolsBargeInAndIdleTimeout(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for barge-in flush")
 	}
+	if lvl := bridge.OutputLevel(); lvl != 0 {
+		t.Fatalf("expected OutputLevel=0 after barge-in, got %v", lvl)
+	}
 
 	// 3. Tool calls: get_live_snapshot, delegate_task, steer_task, interrupt_task, unknown tool.
 	sess.events <- RealtimeEvent{Type: RealtimeEventUserTranscript, Text: "Fix the failing test"}
 	sess.events <- RealtimeEvent{Type: RealtimeEventToolCall, ToolCall: &RealtimeToolCall{ID: "c1", Name: RealtimeToolGetLiveSnapshot}}
 	sess.events <- RealtimeEvent{Type: RealtimeEventToolCall, ToolCall: &RealtimeToolCall{ID: "c2", Name: RealtimeToolDelegate, Args: map[string]any{"instruction": "fix failing test"}}}
+	sess.events <- RealtimeEvent{Type: RealtimeEventToolCall, ToolCall: &RealtimeToolCall{ID: "c2b", Name: RealtimeToolDelegate, Args: map[string]any{"request": "evaluate project complexity"}}}
 	sess.events <- RealtimeEvent{Type: RealtimeEventToolCall, ToolCall: &RealtimeToolCall{ID: "c3", Name: RealtimeToolSteer, Args: map[string]any{"instruction": "add edge test"}}}
 	sess.events <- RealtimeEvent{Type: RealtimeEventToolCall, ToolCall: &RealtimeToolCall{ID: "c4", Name: RealtimeToolInterrupt, Args: map[string]any{"instruction": "stop and fix lint"}}}
 	sess.events <- RealtimeEvent{Type: RealtimeEventToolCall, ToolCall: &RealtimeToolCall{ID: "c5", Name: "unknown_tool"}}
 
-	for range 5 {
+	for range 6 {
 		select {
 		case <-sess.toolDoneCh:
 		case <-time.After(2 * time.Second):
@@ -298,7 +316,7 @@ func TestRealtimeBridgeDuplexToolsBargeInAndIdleTimeout(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(delegated) != 1 || len(steered) != 1 || len(interrupted) != 1 || len(transcripts) != 1 || bargeIns != 1 {
+	if len(delegated) != 2 || len(steered) != 1 || len(interrupted) != 1 || len(transcripts) != 1 || bargeIns != 1 {
 		t.Fatalf("unexpected callbacks: del=%v steer=%v int=%v tr=%v barge=%d", delegated, steered, interrupted, transcripts, bargeIns)
 	}
 }

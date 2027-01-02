@@ -22,6 +22,8 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 		RecorderAvail:   true,
 		SpeakerAvail:    true,
 		SpeakerBackend:  "say",
+		LiveReady:       true,
+		LiveBackend:     "ffmpeg/ffplay",
 		DevicesLoaded:   true,
 		Devices: []VoiceDeviceOption{
 			{ID: ":0", Label: "MacBook Pro麦克风"},
@@ -37,6 +39,14 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 		},
 		OnToggleSpeak: func(enable bool) VoiceState {
 			state.Speak = enable
+			return state
+		},
+		OnToggleLive: func(enable bool) VoiceState {
+			state.LiveActive = enable
+			return state
+		},
+		OnToggleLiveHeadphones: func(headphones bool) VoiceState {
+			state.LiveHeadphones = headphones
 			return state
 		},
 		OnLoadDevices: func() VoiceState {
@@ -60,6 +70,10 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 		"qwen3-omni-flash · ffmpeg",
 		"○  Voice output",
 		"OS voice · say",
+		"○  Live voice",
+		"Gemini Live · ffmpeg/ffplay",
+		"○  Live echo",
+		"Speaker (ducking)",
 		"Input Device",
 		"●  System default",
 		"○  MacBook Pro麦克风",
@@ -90,7 +104,23 @@ func TestVoicePanelFlatTogglesAndInlineMicrophonePicker(t *testing.T) {
 		t.Fatal("Enter on row 1 should enable Voice output")
 	}
 
-	// Navigate straight into inline Microphone rows: 2=System default -> 3=MacBook -> 4=AirPods Pro.
+	// Row 2 toggles Live voice; Row 3 toggles Live echo (Speaker vs Headphones).
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !state.LiveActive {
+		t.Fatal("Enter on row 2 should enable Live voice")
+	}
+	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
+	p.HandleKey(term.KeyEvent{Code: term.KeyEnter})
+	if !state.LiveHeadphones {
+		t.Fatal("Enter on row 3 should toggle Live echo to headphones")
+	}
+	afterLive := ansi.Strip(strings.Join(p.Render(ctx, 82), "\n"))
+	if !strings.Contains(afterLive, "●  Live voice") || !strings.Contains(afterLive, "Headphones (full duplex)") {
+		t.Fatalf("expected active Live voice and Headphones label, got:\n%s", afterLive)
+	}
+
+	// Navigate straight into inline Microphone rows: 4=System default -> 5=MacBook -> 6=AirPods Pro.
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})
 	p.HandleKey(term.KeyEvent{Code: term.KeyDown})

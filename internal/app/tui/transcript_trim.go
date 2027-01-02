@@ -65,7 +65,8 @@ func (h *Host) isActiveDocumentNode(node tui.Component) bool {
 	if node == nil {
 		return false
 	}
-	if node == h.activeAssistant || node == h.lastFailedAssistant || node == h.recap.card {
+	if node == h.activeAssistant || node == h.lastFailedAssistant || node == h.recap.card ||
+		node == h.autoVoice.realtimeUserMsg || node == h.autoVoice.realtimeAssistMsg {
 		return true
 	}
 	if h.view != nil && h.view.DeskLanding != nil && node == h.view.DeskLanding {

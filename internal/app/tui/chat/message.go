@@ -40,6 +40,14 @@ func NewUserMessage(content string) *UserMessage {
 	return &UserMessage{content: content}
 }
 
+func (u *UserMessage) SetContent(content string) {
+	if u.content == content {
+		return
+	}
+	u.content = content
+	u.Changed()
+}
+
 func (u *UserMessage) SetAutopilotNote(note string) {
 	u.autopilotNote = strings.TrimSpace(note)
 	u.Changed()

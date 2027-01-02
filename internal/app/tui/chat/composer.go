@@ -665,13 +665,17 @@ func (c *Composer) Render(ctx tui.RenderContext, width int) []string {
 }
 
 func styleVoiceMeter(th *theme.Theme, meter string) string {
+	return styleVoiceMeterColor(th, meter, th.Accent)
+}
+
+func styleVoiceMeterColor(th *theme.Theme, meter string, activeColor theme.Color) string {
 	var sb strings.Builder
 	for _, r := range meter {
 		s := string(r)
 		if r == '▁' {
 			sb.WriteString(th.Fg(th.Dim, s))
 		} else {
-			sb.WriteString(th.Fg(th.Accent, s))
+			sb.WriteString(th.Fg(activeColor, s))
 		}
 	}
 	return sb.String()
