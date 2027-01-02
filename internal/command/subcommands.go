@@ -73,10 +73,17 @@ var builtinSubcommands = map[string][]Info{
 		{Name: "voice off", Description: "Disable voice mode"},
 		{Name: "voice device", Description: "Select microphone input device"},
 		{Name: "voice speak", Description: "Toggle spoken voice replies"},
+		{Name: "voice live", Description: "Full-duplex live voice (on|off|ducking|headphones)"},
 	},
 	"voice speak": {
 		{Name: "voice speak on", Description: "Speak voice replies aloud"},
 		{Name: "voice speak off", Description: "Keep voice replies quiet text"},
+	},
+	"voice live": {
+		{Name: "voice live on", Description: "Start full-duplex Gemini Live voice session"},
+		{Name: "voice live off", Description: "Stop live voice session"},
+		{Name: "voice live ducking", Description: "Mute mic while speaking (for laptop speakers)"},
+		{Name: "voice live headphones", Description: "Full-duplex barge-in while speaking (for headphones)"},
 	},
 }
 
