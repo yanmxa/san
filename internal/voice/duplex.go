@@ -143,11 +143,13 @@ func ffmpegRawPCMInputArgs(inputFormat, inputDev string) []string {
 }
 
 func ffplayRawPCMArgs(rate string) []string {
+	// The s16le PCM demuxer defaults to mono across FFmpeg 4–9; -ac was
+	// removed from ffplay in FFmpeg 7+ ("Option not found").
 	return []string{
 		"-nodisp", "-autoexit", "-loglevel", "error",
 		"-fflags", "nobuffer", "-flags", "low_delay",
 		"-probesize", "32", "-analyzeduration", "0",
-		"-f", "s16le", "-ar", rate, "-ac", "1", "-i", "pipe:0",
+		"-f", "s16le", "-ar", rate, "-i", "pipe:0",
 	}
 }
 
@@ -442,12 +444,18 @@ type osPCMOutputStream struct {
 	stdin       *os.File
 	done        chan struct{}
 	activeUntil time.Time
+	lastErr     error
 	closed      bool
 }
 
 func (o *osPCMOutputStream) ensureRunningLocked() (uint64, *os.File, error) {
 	if o.closed {
 		return 0, nil, errors.New("voice output stream closed")
+	}
+	if o.lastErr != nil {
+		err := o.lastErr
+		o.lastErr = nil
+		return 0, nil, err
 	}
 	if o.cmd != nil && o.stdin != nil {
 		return o.gen, o.stdin, nil
@@ -462,7 +470,9 @@ func (o *osPCMOutputStream) ensureRunningLocked() (uint64, *os.File, error) {
 	}
 	cmdCtx, cancel := context.WithCancel(base)
 	cmd := exec.CommandContext(cmdCtx, o.bin, o.args...)
+	var stderrBuf bytes.Buffer
 	cmd.Stdin = pr
+	cmd.Stderr = &limitedWriter{w: &stderrBuf, limit: 2048}
 	if err := cmd.Start(); err != nil {
 		_ = pr.Close()
 		_ = pw.Close()
@@ -479,7 +489,7 @@ func (o *osPCMOutputStream) ensureRunningLocked() (uint64, *os.File, error) {
 	o.done = done
 	go func() {
 		defer close(done)
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
 		o.mu.Lock()
 		if o.gen == myGen {
 			if o.stdin != nil {
@@ -493,6 +503,13 @@ func (o *osPCMOutputStream) ensureRunningLocked() (uint64, *os.File, error) {
 			o.cmd = nil
 			o.done = nil
 			o.activeUntil = time.Time{}
+			if waitErr != nil && !o.closed {
+				if msg := strings.TrimSpace(stderrBuf.String()); msg != "" {
+					o.lastErr = fmt.Errorf("audio playback failed: %s", msg)
+				} else {
+					o.lastErr = fmt.Errorf("audio playback exited: %w", waitErr)
+				}
+			}
 		}
 		o.mu.Unlock()
 	}()
@@ -557,12 +574,17 @@ func (o *osPCMOutputStream) WritePCM(pcm []byte) error {
 		}
 		o.mu.Lock()
 		closed := o.closed
+		lastErr := o.lastErr
+		o.lastErr = nil
 		if o.gen == myGen {
 			s, c, p, d := o.detachLocked()
 			o.mu.Unlock()
 			stopPCMPlayer(s, c, p, d)
 		} else {
 			o.mu.Unlock()
+		}
+		if lastErr != nil {
+			return lastErr
 		}
 		if closed || attempt == 1 {
 			return err
