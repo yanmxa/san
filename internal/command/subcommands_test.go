@@ -14,8 +14,9 @@ func TestMatchingCompletesSubcommandsByLevel(t *testing.T) {
 		"/loop o":              {"loop once"},
 		"/plugin marketplace ": {"plugin marketplace list", "plugin marketplace add", "plugin marketplace remove", "plugin marketplace sync"},
 		"/memory edit g":       {"memory edit global"},
-		"/voice ":              {"voice on", "voice off", "voice device", "voice speak"},
+		"/voice ":              {"voice on", "voice off", "voice device", "voice speak", "voice live"},
 		"/voice speak ":        {"voice speak on", "voice speak off"},
+		"/voice live ":         {"voice live on", "voice live off", "voice live ducking", "voice live headphones"},
 		"/loop list ":          nil,
 	} {
 		var got []string
